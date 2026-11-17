@@ -1,33 +1,50 @@
 using AwesomeAssertions;
-using Microsoft.AspNetCore.Authentication.BearerToken;
-using Okidoki.App.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+using Okidoki.Client.Api;
+using Okidoki.Client.Client;
+using Okidoki.Client.Extensions;
+using Okidoki.Client.Model;
+using Okidoki.Domain.Authorization;
 using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 
 namespace Okidoki.Api.Tests;
 
 public sealed class UserClient
 {
-    public long UserId {get; private set;}
-    public string? Email {get; private set;}
-    private String RefreshToken { get; }
-    private HttpClient Client {get; init;}
-    private UserClient(HttpClient client, AccessTokenResponse tokenResponse)
-    {
-        Client = client;
-        Client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", tokenResponse.AccessToken);
+    public long UserId { get; private set; }
+    public string? Email { get; private set; }
+    private IUserApi UserApi { get; }
+    private IGuildsApi GuildsApi { get; }
+    private IAuthApi AuthApi { get; }
+    private IChannelApi ChannelApi { get; }
 
-        RefreshToken = tokenResponse.RefreshToken;
+    private UserClient(IServiceProvider services)
+    {
+        UserApi = services.GetRequiredService<IUserApi>();
+        GuildsApi = services.GetRequiredService<IGuildsApi>();
+        AuthApi = services.GetRequiredService<IAuthApi>();
+        ChannelApi = services.GetRequiredService<IChannelApi>();
     }
 
-    public static async Task<UserClient> CreateAsync(HttpClient client, AccessTokenResponse tokenResponse)
+    public static async Task<UserClient> CreateAsync(
+        ApiWebApplicationFactory factory,
+        AccessTokenResponse tokenResponse)
     {
-        client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", tokenResponse.AccessToken);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApi(options =>
+        {
+            options.AddTokens(new BearerToken(tokenResponse.AccessToken));
+            options.UseProvider<RateLimitProvider<BearerToken>, BearerToken>();
+            options.AddApiHttpClients(
+            client =>
+            {
+                client.BaseAddress = factory.Server.BaseAddress;
+            },
+                builder => builder.ConfigurePrimaryHttpMessageHandler(() => factory.Server.CreateHandler()));
+        });
 
-        var user = new UserClient(client, tokenResponse);
+        var user = new UserClient(services.BuildServiceProvider());
         await user.GetUserInfo();
 
         return user;
@@ -35,23 +52,17 @@ public sealed class UserClient
 
     public async Task AddCredentials(string email, string password)
     {
-        var result = await Client.PostAsJsonAsync(
-            "/api/auth/credentials",
-            new
-            {
-                Email = email,
-                Password = password,
-            });
+        var result = await AuthApi.AddCredentialsAsync(new AddCredentialsRequest(email, password));
 
         result.StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
     public async Task<IdentityDto> GetUserInfo()
     {
-        var result = await Client.GetAsync("/api/user");
+        var result = await UserApi.GetMeAsync();
         result.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var userInfo = await result.Content.ReadFromJsonAsync<IdentityDto>();
+        var userInfo = result.Ok();
         userInfo.Should().NotBeNull();
 
         UserId = userInfo.UserId;
@@ -62,14 +73,10 @@ public sealed class UserClient
 
     public async Task<GuildDto> CreateGuild(string name)
     {
-        using var request = new MultipartFormDataContent
-        {
-            { new StringContent(name), "Name" },
-        };
-        using HttpResponseMessage result = await Client.PostAsync("/api/guilds", request);
+        var result = await GuildsApi.CreateGuildAsync(name);
         result.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var guild = await result.Content.ReadFromJsonAsync<GuildDto>();
+        var guild = result.Ok();
 
         guild.Should().NotBeNull();
         guild.Name.Should().Be(name);
@@ -80,11 +87,12 @@ public sealed class UserClient
 
     public async Task<GuildInvitationDto> CreateGuildInvitation(long guildId, int maxUses)
     {
-        using var result = await Client.PostAsJsonAsync(
-            $"/api/guilds/{guildId}/invites",
-            new { MaxUses = maxUses });
+        var result = await GuildsApi.CreateInvitationAsync(
+            guildId,
+            new CreateGuildInvitationRequest(maxUses: new Option<int?>(maxUses)));
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var invitation = await result.Content.ReadFromJsonAsync<GuildInvitationDto>();
+        var invitation = result.Ok();
 
         invitation.Should().NotBeNull();
         invitation.Guild.Id.Should().Be(guildId);
@@ -95,10 +103,10 @@ public sealed class UserClient
 
     public async Task<GuildDto> JoinGuild(string code)
     {
-        using var result = await Client.PostAsync(
-            $"/api/Guilds/invites/{code}/accept", null);
+        var result = await GuildsApi.AcceptInvitationAsync(code);
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var guild = await result.Content.ReadFromJsonAsync<GuildDto>();
+        var guild = result.Ok();
         guild.Should().NotBeNull();
 
         return guild;
@@ -106,13 +114,31 @@ public sealed class UserClient
 
     public async Task<GuildDto> GetGuild(long id)
     {
-        using var result = await Client.GetAsync(
-            $"/api/Guilds/{id}");
+        var result = await GuildsApi.GetGuildByIdAsync(id);
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var guild = await result.Content.ReadFromJsonAsync<GuildDto>();
+        var guild = result.Ok();
         guild.Should().NotBeNull();
         guild.Id.Should().Be(id);
 
         return guild;
     }
+
+    public async Task<GuildRoleDto> CreateRole(long guildId, string name, Permissions permissions)
+    {
+        var result = await GuildsApi.CreateRoleAsync(guildId, new CreateGuildRoleRequest(
+            name: name,
+            permissions: permissions.ToString()
+        ));
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var role = result.Ok();
+        role.Should().NotBeNull();
+        role.GuildId.Should().Be(guildId);
+
+        return role;
+    }
+
+    public async Task<HttpStatusCode> GetMessagesStatus(long channelId, CancellationToken cancellationToken)
+        => (await ChannelApi.GetMessagesAsync(channelId, cancellationToken: cancellationToken)).StatusCode;
 }

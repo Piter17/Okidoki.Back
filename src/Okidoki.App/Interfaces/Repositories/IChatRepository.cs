@@ -10,7 +10,7 @@ public interface IChatRepository
     Task<ChatMessage?> GetMessageAsync(long messageId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ChatMessage>> GetMessagesAsync(
         long guildChannelId,
-        QueryDirection direction = QueryDirection.Prev,
+        QueryDirection direction,
         long? cursor = null,
         CancellationToken cancellationToken = default);
     Task AddAsync(ChatMessage message, CancellationToken cancellationToken = default);

@@ -38,10 +38,10 @@ public sealed class SignalRRealTimeNotifier(
     }
 
     public Task AddMessageAsync(
-        long guildId,
+        long channelId,
         ChatMessage message,
         CancellationToken cancellationToken = default)
-            => GuildClient(guildId)
+            => ChannelClient(channelId)
                 .AddMessage(ChatMessageMapper.ToDto(message), cancellationToken);
 
     public Task EditMessageAsync(

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Okidoki.App.Interfaces.Services;
 
 namespace Okidoki.Api.Json;
 

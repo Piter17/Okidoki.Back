@@ -21,7 +21,7 @@ public class ChatService(
         var message = new ChatMessage
         {
             Id = idGenerator.CreateId(),
-            GuildChannelId = guildChannelId,
+            ChannelId = guildChannelId,
             SenderId = userId,
             Content = content,
             SendTime = DateTime.UtcNow,
@@ -51,7 +51,7 @@ public class ChatService(
             return;
         }
 
-        var guildId = await chatRepository.GetGuildIdForChannelAsync(message.GuildChannelId, cancellationToken);
+        var guildId = await chatRepository.GetGuildIdForChannelAsync(message.ChannelId, cancellationToken);
         await chatRepository.DeleteAsync(message, cancellationToken);
 
         if (guildId.HasValue)
@@ -73,7 +73,7 @@ public class ChatService(
         message.Content = content;
         message.ModifiedTime = DateTime.UtcNow;
         await chatRepository.UpdateAsync(message, cancellationToken);
-        var guildId = await chatRepository.GetGuildIdForChannelAsync(message.GuildChannelId, cancellationToken);
+        var guildId = await chatRepository.GetGuildIdForChannelAsync(message.ChannelId, cancellationToken);
         if (guildId.HasValue)
         {
             await realTimeNotifier.EditMessageAsync(guildId.Value, message, cancellationToken);

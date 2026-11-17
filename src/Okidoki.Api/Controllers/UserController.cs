@@ -1,27 +1,25 @@
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Mvc;
-using Okidoki.App.Contracts;
-using Okidoki.App.Interfaces.Services;
 using Okidoki.Domain.Entities;
 
 namespace Okidoki.Api.Controllers;
 
-public class UserController(UserManager<Identity> _userManager, IUserService userService)
-    : BaseController
+public class UserController(UserManager<Identity> userManager,
+    IUserService userService,
+    IEventMediator eventMediator) 
+        : BaseController
 {
         [HttpGet()]
     public async Task<Results<Ok<IdentityDto>, NotFound>> GetMe()
     {
-        if (await _userManager.GetUserAsync(User) is not { } user)
+        if (await userManager.GetUserAsync(User) is not { } user)
         {
             return TypedResults.NotFound();
         }
         return TypedResults.Ok(new IdentityDto()
         {
-            Email = await _userManager.GetEmailAsync(user) ?? null,
-            UserId = long.Parse(await _userManager.GetUserIdAsync(user) ?? throw new NotSupportedException("Users must have an id.")),
-            IsEmailConfirmed = await _userManager.IsEmailConfirmedAsync(user),
+            Email = await userManager.GetEmailAsync(user) ?? null,
+            UserId = long.Parse(await userManager.GetUserIdAsync(user) ?? throw new NotSupportedException("Users must have an id.")),
+            IsEmailConfirmed = await userManager.IsEmailConfirmedAsync(user),
         });
     }
 

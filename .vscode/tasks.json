@@ -1,0 +1,18 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Generate test api client)",
+            "type": "shell",
+            "command": "${cwd}/openapi/genapi.sh",
+            "options": {
+                "cwd": "${workspaceFolder}/openapi"
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            },
+            "problemMatcher": [],
+        }
+    ]
+}

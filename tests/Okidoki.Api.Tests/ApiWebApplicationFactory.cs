@@ -1,10 +1,10 @@
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Okidoki.Api.Configuration;
 using Okidoki.Infrastructure.Data;
 using Testcontainers.MsSql;
 
@@ -16,7 +16,6 @@ public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>, I
     const string sqlContainer = "mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04";
     private readonly MsSqlContainer container = new MsSqlBuilder(sqlContainer)
         .WithDatabase("It")
-        .WithPortBinding(1555)
         .Build();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -25,13 +24,12 @@ public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>, I
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<IHostedService>();
-            services.Configure<JsonOptions>(options =>
-            {
-                options.SerializerOptions.Converters.Clear();
-            });
         });
         builder.UseSetting("ConnectionStrings:AppDb", container.GetConnectionString());
         builder.UseSetting("ConnectionStrings:BlobStorage", "UseDevelopmentStorage=true");
+        builder.UseSetting(AppOptions.GetPath(x => x.JsonLongAsString), false.ToString());
+        builder.UseSetting(AppOptions.GetPath(x => x.AnonymousRegisterPolicy), nameof(AnonymousRegister.Allow));
+        builder.UseSetting(AppOptions.GetPath(x => x.InstanceId), "42");
     }
 
     public async ValueTask InitializeAsync()

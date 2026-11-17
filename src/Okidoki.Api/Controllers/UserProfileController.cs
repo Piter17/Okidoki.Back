@@ -1,14 +1,11 @@
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Mvc;
-using Okidoki.App.Contracts;
-using Okidoki.App.Interfaces.Services;
-using Okidoki.App.Mapping;
 using Okidoki.Domain.Entities;
 
 namespace Okidoki.Api.Controllers;
 
-public class UserProfileController(IUserProfileService userProfileService, UserManager<Identity> userManager) : BaseController
+public class UserProfileController(IUserProfileService userProfileService,
+    IEventMediator eventMediator) 
+        : BaseController
 {
     [HttpGet("GetUserProfile")]
     public async Task<Results<Ok<UserProfileDto>, NotFound>> GetByUserId(

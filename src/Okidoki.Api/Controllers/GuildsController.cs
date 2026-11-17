@@ -1,14 +1,12 @@
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.AspNetCore.Mvc;
-using Okidoki.App.Contracts;
-using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Interfaces.Services.RealTime;
-using Okidoki.App.Mapping;
 
 namespace Okidoki.Api.Controllers;
 
-public class GuildsController(IGuildService service, IUserPresence userPresence) : BaseController
+public class GuildsController(IGuildService service,
+    IUserPresence userPresence,
+    IEventMediator eventMediator) 
+        : BaseController
 {
     [HttpGet("{guildId:long}")]
     public async Task<Results<Ok<GuildDto>, NotFound>> GetGuildById(long guildId, CancellationToken cancellationToken)
@@ -135,14 +133,14 @@ public class GuildsController(IGuildService service, IUserPresence userPresence)
         [FromBody] CreateGuildRoleRequest request,
         CancellationToken cancellationToken)
     {
-        var entity = await service.CreateRoleAsync(guildId, request.Name, cancellationToken);
+        var entity = await service.CreateRoleAsync(guildId, request.Name, request.Permissions, cancellationToken);
         return TypedResults.Ok(GuildMapper.ToDto(entity));
     }
 
     [HttpDelete("roles/{roleId:long}")]
-    public async Task<Results<NoContent, NotFound>> RemoveRole(long roleId, CancellationToken cancellationToken)
+    public async Task<Results<NoContent, NotFound>> RemoveRole(long guildId, long roleId, CancellationToken cancellationToken)
     {
-        return await service.RemoveRoleAsync(roleId, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound();
+        return await service.RemoveRoleAsync(guildId, roleId, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound();
     }
 
     [HttpPut("roles/{roleId:long}/users/{userId:long}")]

@@ -6,17 +6,17 @@ namespace Okidoki.App.Interfaces.Services.RealTime;
 public interface IRealTimeNotifier
 {
     Task AddMessageAsync(
-        long guildId,
+        long channelId,
         ChatMessage message,
         CancellationToken cancellationToken = default);
 
     Task EditMessageAsync(
-        long guildId,
+        long channelId,
         ChatMessage message,
         CancellationToken cancellationToken = default);
 
     Task DeleteMessageAsync(
-        long guildId,
+        long channelId,
         long messageId,
         CancellationToken cancellationToken = default);
 

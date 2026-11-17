@@ -1,5 +1,3 @@
-using Okidoki.App.Contracts;
-
 namespace Okidoki.Api.Hubs;
 
 public interface IRealTimeClient

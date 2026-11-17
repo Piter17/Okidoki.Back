@@ -10,7 +10,7 @@ public class ChatRepository(AppDbContext context) : IChatRepository
 {
     public IQueryable<ChatMessage> MessagesForChannel(long guildChannelId)
         => context.ChatMessages
-            .Where(x => x.GuildChannelId == guildChannelId)
+            .Where(x => x.ChannelId == guildChannelId)
             .AsNoTracking();
 
     public Task<long?> GetGuildIdForChannelAsync(long guildChannelId, CancellationToken cancellationToken = default)
@@ -24,12 +24,12 @@ public class ChatRepository(AppDbContext context) : IChatRepository
 
     public async Task<IReadOnlyList<ChatMessage>> GetMessagesAsync(
         long guildChannelId,
-        QueryDirection direction = QueryDirection.Prev,
+        QueryDirection direction,
         long? cursor = null,
         CancellationToken cancellationToken = default)
     {
         var query = context.ChatMessages
-            .Where(x => x.GuildChannelId == guildChannelId);
+            .Where(x => x.ChannelId == guildChannelId);
 
         if (cursor.HasValue)
         {

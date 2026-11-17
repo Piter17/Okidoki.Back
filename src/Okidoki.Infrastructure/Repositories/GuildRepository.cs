@@ -35,29 +35,39 @@ public class GuildRepository(AppDbContext context) : IGuildRepository
 
         return entities;
     }
-    
-    private IQueryable<GuildCacheEntry> GuildCache
-        => context.Guilds
-            .Include(x => x.GuildUsers)
-            .Include(x => x.Roles)
-            .Select(x => new GuildCacheEntry(
-                x.Id,
-                x.GuildUsers.Select(m => m.UserId).ToHashSet(),
-                x.Roles.Select(g => g.Id).ToHashSet(),
-                x.Channels.Select(channel => channel.Id).ToHashSet()
-            ));
 
-    public Task<HashSet<GuildCacheEntry>> GetCacheAsync(
+    private IQueryable<Guild> GuildCacheQuery => context.Guilds
+        .AsNoTracking()
+        .AsSplitQuery()
+        .Include(x => x.GuildUsers)
+        .Include(x => x.Channels)
+        .Include(x => x.Roles)
+            .ThenInclude(x => x.UsersMembership);
+
+    private static GuildCacheEntry ToCacheEntry(Guild guild) => new(
+        guild.Id,
+        [.. guild.GuildUsers.Select(x => x.UserId)],
+        guild.Roles.ToDictionary(
+            role => role.Id,
+            role => new GuildRoleCacheEntry(role)),
+        [.. guild.Channels.Select(x => x.Id)]);
+
+    public async Task<HashSet<GuildCacheEntry>> GetCacheAsync(
         CancellationToken cancellationToken = default)
-        => GuildCache
-            .ToHashSetAsync(cancellationToken);
+    {
+        var guilds = await GuildCacheQuery.ToListAsync(cancellationToken);
+        return [.. guilds.Select(ToCacheEntry)];
+    }
 
-    public Task<GuildCacheEntry> GetCacheAsync(
+    public async Task<GuildCacheEntry> GetCacheAsync(
         long guildId,
         CancellationToken cancellationToken = default)
-        => GuildCache
-            .Where(x => x.GuildId == guildId)
-            .SingleAsync(cancellationToken);
+    {
+        var guild = await GuildCacheQuery
+            .SingleAsync(x => x.Id == guildId, cancellationToken);
+
+        return ToCacheEntry(guild);
+    }
 
     public Task<bool> IsMemberAsync(long userId, long guildId, CancellationToken cancellationToken = default)
         => context.GuildUsers.AnyAsync(
@@ -106,6 +116,7 @@ public class GuildRepository(AppDbContext context) : IGuildRepository
     public async Task AddAsync(Guild guild, CancellationToken cancellationToken = default)
     {
         await context.Guilds.AddAsync(guild, cancellationToken);
+        EnqueueAuthorizationRefresh(guild.Id);
         await context.SaveChangesAsync(cancellationToken);
     }
 
@@ -161,12 +172,14 @@ public class GuildRepository(AppDbContext context) : IGuildRepository
     public async Task AddRoleAsync(GuildRole role, CancellationToken cancellationToken = default)
     {
         await context.GuildRoles.AddAsync(role, cancellationToken);
+        EnqueueAuthorizationRefresh(role.GuildId);
         await context.SaveChangesAsync(cancellationToken);
     }
 
     public async Task AddMembershipAsync(GuildMembership membership, CancellationToken cancellationToken = default)
     {
         await context.GuildUsers.AddAsync(membership, cancellationToken);
+        EnqueueAuthorizationRefresh(membership.GuildId);
         await context.SaveChangesAsync(cancellationToken);
     }
 
@@ -181,6 +194,7 @@ public class GuildRepository(AppDbContext context) : IGuildRepository
 
         context.GuildUsers.Remove(membership);
         await context.GuildEventLogs.AddAsync(eventLog, cancellationToken);
+        EnqueueAuthorizationRefresh(guildId);
         await context.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -194,32 +208,39 @@ public class GuildRepository(AppDbContext context) : IGuildRepository
         }
 
         context.GuildRoles.Remove(role);
+        EnqueueAuthorizationRefresh(role.GuildId);
         await context.SaveChangesAsync(cancellationToken);
         return true;
     }
 
-    public async Task<bool> AssignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default)
+    public async Task<long?> AssignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default)
     {
         var role = await context.GuildRoles
-            .Include(x => x.UsersMembership)
             .FirstOrDefaultAsync(x => x.Id == roleId, cancellationToken);
-        var membership = role?.UsersMembership.FirstOrDefault(x => x.UserId == userId);
-        if (membership is null)
+        if (role is null)
         {
-            return false;
+            return null;
         }
 
-        membership.Roles ??= new List<GuildRole>();
+        var membership = await context.GuildUsers
+            .Include(x => x.Roles)
+            .FirstOrDefaultAsync(x => x.UserId == userId && x.GuildId == role.GuildId, cancellationToken);
+        if (membership is null)
+        {
+            return null;
+        }
+
         if (!membership.Roles.Any(x => x.Id == roleId))
         {
-            membership.Roles.Add(role!);
+            membership.Roles.Add(role);
+            EnqueueAuthorizationRefresh(membership.GuildId);
         }
 
         await context.SaveChangesAsync(cancellationToken);
-        return true;
+        return membership.GuildId;
     }
 
-    public async Task<bool> UnassignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default)
+    public async Task<long?> UnassignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default)
     {
         var membership = await context.GuildUsers
             .Include(x => x.Roles)
@@ -227,12 +248,13 @@ public class GuildRepository(AppDbContext context) : IGuildRepository
         var role = membership?.Roles.FirstOrDefault(x => x.Id == roleId);
         if (role is null)
         {
-            return false;
+            return null;
         }
 
         membership!.Roles.Remove(role);
+        EnqueueAuthorizationRefresh(membership.GuildId);
         await context.SaveChangesAsync(cancellationToken);
-        return true;
+        return membership.GuildId;
     }
 
     public Task<GuildProfile?> GetProfileAsync(long guildId, CancellationToken cancellationToken = default)
@@ -242,5 +264,14 @@ public class GuildRepository(AppDbContext context) : IGuildRepository
     {
         context.GuildProfiles.Update(profile);
         await context.SaveChangesAsync(cancellationToken);
+    }
+
+    private void EnqueueAuthorizationRefresh(long guildId)
+    {
+        context.GuildAuthorizationOutbox.Add(new GuildAuthorizationOutboxMessage
+        {
+            GuildId = guildId,
+            CreatedAtUtc = DateTime.UtcNow,
+        });
     }
 }

@@ -1,22 +1,35 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using Microsoft.AspNetCore;
-using Microsoft.AspNetCore.Http.Json;
-using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
-using Okidoki.Api.Extensions;
-using Okidoki.App.Contracts;
-using Okidoki.App.Interfaces.Services;
+using Microsoft.OpenApi;
+using Okidoki.App.Attributes;
 
 namespace Okidoki.Api.Json;
 
-public sealed class JsonOptionsSetup(IImageStorageSecureService imageStorageService)
+public sealed class JsonOptionsSetup(
+    IImageStorageSecureService imageStorageService,
+    IOptions<AppOptions> config)
     : IConfigureOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>,
       IConfigureOptions<Microsoft.AspNetCore.Mvc.JsonOptions>,
-      IConfigureOptions<JsonHubProtocolOptions>
+      IConfigureOptions<JsonHubProtocolOptions>,
+      IOpenApiSchemaTransformer
 {
+    private readonly Dictionary<Type, OpenApiSchema> transformDictionary = GetTransformDictionary(config.Value);
+
+    private static Dictionary<Type, OpenApiSchema> GetTransformDictionary(AppOptions config)
+    {
+        var dictionary = new Dictionary<Type, OpenApiSchema>();
+        if (config.JsonLongAsString)
+        {
+            dictionary[typeof(long)] = new() {Type = JsonSchemaType.String, Format = null};
+            dictionary[typeof(long?)] = new() {Type = JsonSchemaType.String | JsonSchemaType.Null, Format = null};
+        }
+        return dictionary;
+    }
+
     public void Configure(Microsoft.AspNetCore.Http.Json.JsonOptions options)
     {
         Configure(options.SerializerOptions, imageStorageService);
@@ -32,10 +45,13 @@ public sealed class JsonOptionsSetup(IImageStorageSecureService imageStorageServ
         Configure(options.PayloadSerializerOptions, imageStorageService);
     }
 
-    internal static void Configure(JsonSerializerOptions options, IImageStorageSecureService imageStorageService)
+    private void Configure(JsonSerializerOptions options, IImageStorageSecureService imageStorageService)
     {
+        if (config.Value.JsonLongAsString)
+        {
+            options.Converters.Add(new LongToStringConverter());
+        }
         options.Converters.Add(new JsonStringEnumConverter());
-        options.Converters.Add(new LongToStringConverter());
         options.NumberHandling = JsonNumberHandling.Strict;
         options.ReferenceHandler = ReferenceHandler.IgnoreCycles;
         options.TypeInfoResolver = new DefaultJsonTypeInfoResolver()
@@ -46,5 +62,17 @@ public sealed class JsonOptionsSetup(IImageStorageSecureService imageStorageServ
             );
     }
 
+    public Task TransformAsync(OpenApiSchema schema, OpenApiSchemaTransformerContext context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (transformDictionary.TryGetValue(context.JsonTypeInfo.Type, out var newSchema))
+        {
+            schema.Type = newSchema.Type;
+            schema.Format = newSchema.Format;
+        }
+
+        return Task.CompletedTask;
+    }
 }
 

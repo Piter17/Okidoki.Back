@@ -1,23 +1,13 @@
-using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
-using System.Text;
 using System.Text.Encodings.Web;
 using IdGen;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using Okidoki.Api.Configuration;
-using Okidoki.App.Contracts;
-using Okidoki.App.Interfaces.Repositories;
-using Okidoki.App.Interfaces.Services;
-using Okidoki.App.Mapping;
-using Okidoki.App.Services;
 using Okidoki.Domain.Entities;
 using Okidoki.Infrastructure.Exceptions;
 
@@ -35,7 +25,7 @@ public sealed class AuthController(
         IUserService _userService,
         ICacheLoader _cacheLoader,
         LinkGenerator _linkGenerator,
-        IOptions<AnonymousRegisterOptions> _registerOptions,
+        IOptions<AppOptions> _registerOptions,
         IOptions<IdentityOptions> _identityOptions
     ) : ControllerBase
 {
@@ -52,7 +42,7 @@ public sealed class AuthController(
     public async Task<ActionResult<RegisterOptionsDto>> GetRegisterOptions() 
     {
         return new RegisterOptionsDto{
-            AnonymousRegister = _registerOptions.Value.AnonymousRegister,
+            AnonymousRegister = _registerOptions.Value.AnonymousRegisterPolicy,
             Password = _identityOptions.Value.Password,
         };
     }
@@ -137,7 +127,7 @@ public sealed class AuthController(
     [ProducesResponseType(typeof(AccessTokenResponse), 200)]
     public async Task<Results<EmptyHttpResult, ValidationProblem>> Register(AnonymusRegistrationRequest request)
     {
-        var anonymusOptions = _registerOptions.Value.AnonymousRegister;
+        var anonymusOptions = _registerOptions.Value.AnonymousRegisterPolicy;
         if (anonymusOptions == AnonymousRegister.Deny)
         {
             return CreateAnonymusValidationProblem();

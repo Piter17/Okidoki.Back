@@ -1,12 +1,7 @@
-using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.AspNetCore.Mvc;
-using Okidoki.App.Contracts;
-using Okidoki.App.Interfaces.Services;
-using Okidoki.App.Mapping;
-
 namespace Okidoki.Api.Controllers;
 
-public class FriendsController(IFriendService service) : BaseController
+public class FriendsController(IFriendService service, IEventMediator eventMediator) 
+    : BaseController
 {
     [HttpGet]
     public async Task<Results<Ok<List<FriendDto>>, BadRequest>> GetFriends(CancellationToken cancellationToken)

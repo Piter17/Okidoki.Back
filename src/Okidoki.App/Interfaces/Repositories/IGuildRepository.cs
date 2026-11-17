@@ -25,8 +25,9 @@ public interface IGuildRepository
     Task AddMembershipAsync(GuildMembership membership, CancellationToken cancellationToken = default);
     Task<bool> RemoveMembershipAsync(long guildId, long userId, GuildEventLog eventLog, CancellationToken cancellationToken = default);
     Task<bool> RemoveRoleAsync(long roleId, CancellationToken cancellationToken = default);
-    Task<bool> AssignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default);
-    Task<bool> UnassignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default);
+    Task<long?> AssignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default);
+    Task<long?> UnassignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default);
     Task<GuildProfile?> GetProfileAsync(long guildId, CancellationToken cancellationToken = default);
     Task UpdateProfileAsync(GuildProfile profile, CancellationToken cancellationToken = default);
+
 }

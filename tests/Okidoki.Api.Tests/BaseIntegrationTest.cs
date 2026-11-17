@@ -1,16 +1,16 @@
 using AwesomeAssertions;
-using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Okidoki.App.Contracts;
 using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Services;
+using Okidoki.Client.Api;
+using Okidoki.Client.Client;
+using Okidoki.Client.Extensions;
+using Okidoki.Client.Model;
 using Okidoki.Domain.Entities;
 using Okidoki.Infrastructure.Data;
 using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 
 namespace Okidoki.Api.Tests;
 
@@ -19,8 +19,24 @@ public class BaseIntegrationTest(ApiWebApplicationFactory factory,
 {
     protected ApiWebApplicationFactory Factory { get; } = factory;
     protected ITestOutputHelper Output { get; } = output;
-    private HttpClient Client { get; } = factory.CreateClient();
+    private IAuthApi AuthApi { get; } = CreateAuthApi(factory);
     protected readonly IOnlineCache cache = factory.Services.GetRequiredService<IOnlineCache>();
+
+    private static IAuthApi CreateAuthApi(ApiWebApplicationFactory factory)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApi(options =>
+        {
+            options.AddTokens(new BearerToken("test-token"));
+            options.UseProvider<RateLimitProvider<BearerToken>, BearerToken>();
+            options.AddApiHttpClients(
+                client => client.BaseAddress = factory.Server.BaseAddress,
+                builder => builder.ConfigurePrimaryHttpMessageHandler(() => factory.Server.CreateHandler()));
+        });
+
+        return services.BuildServiceProvider().GetRequiredService<IAuthApi>();
+    }
 
     protected async Task ReinitCache()
     {
@@ -29,22 +45,17 @@ public class BaseIntegrationTest(ApiWebApplicationFactory factory,
         await loader.InitAsync();
     }
 
-    protected Task<UserClient> CreateUserInstance(AccessTokenResponse accessTokenResponse)
+    protected Task<UserClient> CreateUserInstance(Okidoki.Client.Model.AccessTokenResponse accessTokenResponse)
     {
-        return UserClient.CreateAsync(Factory.CreateClient(), accessTokenResponse);
+        return UserClient.CreateAsync(Factory, accessTokenResponse);
     }
 
     protected async Task<UserClient> RegisterAsync(string profileName)
     {
-        var result = await Client.PostAsJsonAsync("/api/auth/registerAnonymus", new
-        {
-            ProfileName = profileName,
-            GuildInvitationCode = (string?)null,
-        });
-
+        var result = await AuthApi.RegisterAsync(new AnonymusRegistrationRequest(profileName));
         result.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var accessToken = await result.Content.ReadFromJsonAsync<AccessTokenResponse>();
+        var accessToken = result.Ok();
         accessToken.Should().NotBeNull();
 
         return await CreateUserInstance(accessToken);
@@ -54,16 +65,11 @@ public class BaseIntegrationTest(ApiWebApplicationFactory factory,
         string email,
         string password)
     {
-        using var response = await Client.PostAsJsonAsync("/api/auth/login", new
-        {
-            Email = email,
-            Password = password,
-        });
+        var response = await AuthApi.PostLoginAsync(new LoginRequest(email, password));
+        response.IsSuccessStatusCode.Should().BeTrue(
+            $"Login failed with {response.StatusCode}: {response.RawContent}");
 
-        var error = await response.Content.ReadAsStringAsync();
-        response.IsSuccessStatusCode.Should().BeTrue($"Login failed with {response.StatusCode}: {error}");
-
-        var accessToken = await response.Content.ReadFromJsonAsync<AccessTokenResponse>();
+        var accessToken = response.Ok();
         accessToken.Should().NotBeNull();
 
         return await CreateUserInstance(accessToken);

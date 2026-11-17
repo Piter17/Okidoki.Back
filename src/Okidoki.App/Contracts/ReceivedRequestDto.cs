@@ -1,5 +1,6 @@
 namespace Okidoki.App.Contracts;
 
+
 public sealed class ReceivedRequestDto
 {
     public required long SenderId { get; set; }

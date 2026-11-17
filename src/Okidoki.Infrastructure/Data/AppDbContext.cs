@@ -1,10 +1,12 @@
+using IdGen;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Okidoki.Domain.Entities;
 
 namespace Okidoki.Infrastructure.Data;
 
-public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<Identity, ApplicationRole, long>(options)
+public class AppDbContext(
+    DbContextOptions<AppDbContext> options) : IdentityDbContext<Identity, ApplicationRole, long>(options)
 {
     public DbSet<User> Accounts { get; set; } = default!;
     public DbSet<FriendRequest> FriendRequests { get; set; } = default!;
@@ -18,6 +20,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<ChatMessage> ChatMessages { get; set; } = default!;
     public DbSet<GuildInvitation> GuildInvitations { get; set; } = default!;
     public DbSet<GuildEventLog> GuildEventLogs { get; set; } = default!;
+    public DbSet<GuildAuthorizationOutboxMessage> GuildAuthorizationOutbox { get; set; } = default!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

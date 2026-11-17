@@ -60,7 +60,7 @@ public class RealTimeHub(
         {
             await realTimeNotifier.UserOnlineStateChangedAsync(Context.UserId, UserOnlineState.Offline);
         }
-        
+
         await base.OnDisconnectedAsync(exception);
     }
 }

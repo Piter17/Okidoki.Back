@@ -35,5 +35,6 @@
     },
     "csharp-dev-tools.solutionViewer.selectedWorkspaceSolutions": [
         "Okidoki.Srv.slnx"
-    ]
+    ],
+    "dotnet.defaultSolution": "Okidoki.Srv.slnx"
 }

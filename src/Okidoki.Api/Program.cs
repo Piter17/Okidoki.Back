@@ -1,17 +1,16 @@
-using IdGen.DependencyInjection;
 using Microsoft.AspNetCore.Diagnostics;
-using Microsoft.AspNetCore.Identity;
-using Microsoft.OpenApi;
 using System.Reflection;
-using Okidoki.Api;
 using Okidoki.Api.Controllers;
-using Okidoki.Api.Extensions;
 using Okidoki.Api.Hubs;
 using Okidoki.Api.Initialization;
 using Okidoki.Api.OpenApi;
 using Okidoki.App.Exceptions;
 using Okidoki.Domain.Entities;
 using Scalar.AspNetCore;
+using Okidoki.Api.Middlewares;
+using Okidoki.Api.Json;
+using LiteBus.Messaging;
+using LiteBus.Messaging.Abstractions;
 
 var builder = WebApplication.CreateBuilder(args);
 var isOpenApiGeneration = Assembly.GetEntryAssembly()?.GetName().Name == "GetDocument.Insider";
@@ -20,29 +19,26 @@ if (isOpenApiGeneration)
 {
     builder.Configuration["ConnectionStrings:AppDb"] ??= "Server=localhost;Database=OpenApiBuild;User Id=unused;Password=unused;TrustServerCertificate=True";
     builder.Configuration["ConnectionStrings:BlobStorage"] ??= "UseDevelopmentStorage=true";
+    builder.Configuration.SetValue((AppOptions x) => x.JsonLongAsString, false);
 }
-
-builder.Services.AddIdGen(123);
-builder.Services.AddSingleton<IEmailSender<Identity>, NoOpEmailSender>();
-builder.Services.AddControllers();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddApplicationServices(builder.Configuration);
-builder.Services.AddOpenApi(options =>
-{
-    options.AddDocumentTransformer<IdentityApiDocumentTransformer>();
-    options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
-    options.AddOperationTransformer<NormalizeOperationNamesTransformer>();
-    options.AddSchemaTransformer(new OutputTypeTransformer(new() {
-        {typeof(long), new OpenApiSchema() {Type = JsonSchemaType.String, Format = null }},
-        {typeof(long?), new OpenApiSchema() {Type = JsonSchemaType.String | JsonSchemaType.Null, Format = null }}
-    }));
-    options.AddSchemaTransformer<CdnResourceSchemaTransformer>();
-});
-if (!isOpenApiGeneration)
+else
 {
     builder.Services.AddHostedService<BlobStorageInitializer>();
     builder.Services.AddHostedService<CacheInitalizer>();
 }
+
+builder.Services.AddControllers();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddApplicationServices(builder.Configuration);
+builder.Services.ConfigureOptions<JsonOptionsSetup>();
+builder.Services.AddOpenApi(options =>
+{
+    options.AddSchemaTransformer<JsonOptionsSetup>();
+    options.AddDocumentTransformer<IdentityApiDocumentTransformer>();
+    options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
+    options.AddOperationTransformer<NormalizeOperationNamesTransformer>();
+    options.AddSchemaTransformer<CdnResourceSchemaTransformer>();
+});
 
 builder.Services.AddCors(options =>
 {
@@ -71,7 +67,8 @@ if (!isOpenApiGeneration)
     app.UseExceptionHandler(exceptionApp => exceptionApp.Run(async context =>
     {
         var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
-        context.Response.StatusCode = exception is GuildPermissionDeniedException or UnauthorizedAccessException
+        app.Logger.LogError(exception, "Unhandled exception while processing {Method} {Path}", context.Request.Method, context.Request.Path);
+        context.Response.StatusCode = exception is GuildPermissionDeniedException or UnauthorizedAccessException or LiteBusMessageDeniedException
             ? StatusCodes.Status403Forbidden
             : StatusCodes.Status500InternalServerError;
         await context.Response.WriteAsJsonAsync(new
@@ -82,10 +79,18 @@ if (!isOpenApiGeneration)
         });
     }));
 
-    // app.UseSimulatedLatency(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4));
-
+    app.UseSimulatedLatency(builder.Configuration);
     app.UseAuthentication();
+    app.UseMiddleware<UserContextMiddleware>();
     app.UseAuthorization();
+    app.MapHub<RealTimeHub>("/hubs/realtime");
+
+    if (app.Environment.IsDevelopment())
+    {
+        app.MapOpenApi("/openapi/{documentName}.yaml").AllowAnonymous();
+        app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
+        app.MapScalarApiReference(options => options.AddPreferredSecuritySchemes("Bearer")).AllowAnonymous();
+    }
 }
 
 app.MapGroup(AuthController.ControllerRoute)
@@ -97,18 +102,9 @@ app.MapGroup(AuthController.ControllerRoute)
     .AllowAnonymous()
     .WithOrder(-1);
 
-if (!isOpenApiGeneration)
-{
-    app.MapHub<RealTimeHub>("/hubs/realtime");
-}
-
 app.MapControllers();
 
-if (!isOpenApiGeneration && app.Environment.IsDevelopment())
-{
-    app.MapOpenApi("/openapi/{documentName}.yaml").AllowAnonymous();
-    app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
-    app.MapScalarApiReference(options => options.AddPreferredSecuritySchemes("Bearer")).AllowAnonymous();
-}
+var summary = app.Services.GetRequiredService<LiteBusCompositionSummary>();
+app.Logger.LogInformation("{Summary}", summary.ToString());
 
 app.Run();

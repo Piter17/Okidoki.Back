@@ -1,3 +1,4 @@
+using Okidoki.Domain.Authorization;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace Okidoki.Domain.Entities;
@@ -57,7 +58,7 @@ public class GuildRole
     public Guild Guild { get; set; } = null!;
     public ICollection<GuildMembership> UsersMembership { get; set; } = null!;
     public string Name { get; set; } = null!;
-    public ulong Permissions { get; set; }
+    public Permissions Permissions { get; set; }
     public uint? Color { get; set; }
 }
 

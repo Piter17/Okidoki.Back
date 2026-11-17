@@ -8,7 +8,7 @@ using Okidoki.Domain.Authorization;
 
 namespace Okidoki.App.Services;
 
-public interface IUserCacheEntry<out TSet> where TSet : IReadOnlySet<long>
+public interface IUserCacheEntry<TSet> where TSet : IReadOnlySet<long>
 {
     long UserId { get; }
     string UserName { get; }
@@ -16,12 +16,25 @@ public interface IUserCacheEntry<out TSet> where TSet : IReadOnlySet<long>
     TSet Friends { get; }
 }
 
-public interface IGuildCacheEntry<out TSet> where TSet : IReadOnlySet<long>
+public interface IGuildCacheEntry<TSet, TRole, TRoles>
+    where TSet : IReadOnlySet<long>
+    where TRole : IGuildRoleCacheEntry<TSet>
+    where TRoles : IReadOnlyDictionary<long, TRole>
 {
     long GuildId { get; }
     TSet Users { get; }
-    TSet Roles { get; }
+    TRoles Roles { get; }
     TSet Channels { get; }
+}
+
+
+public interface IGuildRoleCacheEntry<out TSet> where TSet : IReadOnlySet<long>
+{
+    long GuildId { get; }
+    long RoleId { get; }
+    string Name { get; }
+    Permissions Permissions { get; }
+    TSet Users { get; }
 }
 
 public record UserCacheEntry(
@@ -29,27 +42,62 @@ public record UserCacheEntry(
     string UserName,
     HashSet<long> Guilds,
     HashSet<long> Friends
-): IUserCacheEntry<HashSet<long>>;
+) : IUserCacheEntry<HashSet<long>>;
+
 public record GuildCacheEntry(
     long GuildId,
     HashSet<long> Users,
-    HashSet<long> Roles,
+    Dictionary<long, GuildRoleCacheEntry> Roles,
     HashSet<long> Channels
-): IGuildCacheEntry<HashSet<long>>;
+): IGuildCacheEntry<
+        HashSet<long>,
+        GuildRoleCacheEntry,
+        Dictionary<long, GuildRoleCacheEntry>
+    >;
+
+public record GuildRoleCacheEntry(
+    long GuildId,
+    long RoleId,
+    string Name,
+    Permissions Permissions,
+    HashSet<long> Users
+) : IGuildRoleCacheEntry<HashSet<long>>
+{
+    public GuildRoleCacheEntry(GuildRole role)
+        : this(
+            role.GuildId,
+            role.Id,
+            role.Name,
+            role.Permissions,
+            [.. role.UsersMembership.Select(x => x.UserId)]
+        ) {}
+}
 
 public sealed record UserCacheDumpEntry(
     long UserId,
     string UserName,
     IReadOnlySet<long> Guilds,
     IReadOnlySet<long> Friends
-): IUserCacheEntry<IReadOnlySet<long>>;
+) : IUserCacheEntry<IReadOnlySet<long>>;
+
+public record GuildRoleCacheDumpEntry(
+    long GuildId,
+    long RoleId,
+    string Name,
+    Permissions Permissions,
+    IReadOnlySet<long> Users
+) : IGuildRoleCacheEntry<IReadOnlySet<long>>;
 
 public sealed record GuildCacheDumpEntry(
     long GuildId,
     IReadOnlySet<long> Users,
-    IReadOnlySet<long> Roles,
+    IReadOnlyDictionary<long, GuildRoleCacheDumpEntry> Roles,
     IReadOnlySet<long> Channels
-): IGuildCacheEntry<IReadOnlySet<long>>;
+) : IGuildCacheEntry<
+        IReadOnlySet<long>,
+        GuildRoleCacheDumpEntry,
+        IReadOnlyDictionary<long, GuildRoleCacheDumpEntry>
+    >;
 
 public sealed class OnlineCacheDump : ReadonlyOnlineCache
 {
@@ -80,7 +128,13 @@ public sealed class OnlineCacheDump : ReadonlyOnlineCache
             _guilds[guildId] = new GuildCacheEntry(
                 guild.GuildId,
                 [.. guild.Users],
-                [.. guild.Roles],
+                guild.Roles.ToDictionary(x => x.Key, x => new GuildRoleCacheEntry(
+                    x.Value.GuildId,
+                    x.Value.RoleId,
+                    x.Value.Name,
+                    x.Value.Permissions,
+                    [.. x.Value.Users]
+                )),
                 [.. guild.Channels]);
         }
 
@@ -107,6 +161,7 @@ public class ReadonlyOnlineCache : IReadOnlineCache
     protected readonly ConcurrentDictionary<string, long> _usersByName = new();
     protected readonly ConcurrentDictionary<long, HashSet<long>> _usersByGuild = new();
     protected readonly ConcurrentDictionary<long, long> _guildsByChannels = new();
+
 
     protected readonly Lock _lock = new(); // do aktualizacji indeksów
 
@@ -162,6 +217,17 @@ public class ReadonlyOnlineCache : IReadOnlineCache
                 : [];
         }
     }
+
+    public GuildCacheEntry? GetGuildByChannelId(long channelId)
+    {
+        lock (_lock)
+        {
+            return _guildsByChannels.TryGetValue(channelId, out var guildId)
+                && _guilds.TryGetValue(guildId, out var guild)
+                ? guild
+                : null;
+        }
+    }
 }
 
 public partial class OnlineCache(
@@ -186,7 +252,16 @@ public partial class OnlineCache(
                     pair => new GuildCacheDumpEntry(
                         pair.Value.GuildId,
                         pair.Value.Users.ToFrozenSet(),
-                        pair.Value.Roles.ToFrozenSet(),
+                        pair.Value.Roles.ToFrozenDictionary(
+                            role => role.Key,
+                            role => new GuildRoleCacheDumpEntry(
+                                role.Value.GuildId,
+                                role.Value.RoleId,
+                                role.Value.Name,
+                                role.Value.Permissions,
+                                role.Value.Users.ToFrozenSet()
+                            )
+                        ),
                         pair.Value.Channels.ToFrozenSet())),
                 usersByName: _usersByName.ToFrozenDictionary(),
                 usersByGuild: _usersByGuild.ToFrozenDictionary(
@@ -265,7 +340,7 @@ public partial class OnlineCache(
         return result;
     }
 
-    public void AddToGuild(long guildId, long userId)
+    public void AddUserToGuild(long guildId, long userId)
     {
         lock (_lock)
         {
@@ -279,7 +354,7 @@ public partial class OnlineCache(
         }
     }
 
-    public void RemoveFromGuild(long guildId, long userId)
+    public void RemoveUserFromGuild(long guildId, long userId)
     {
         lock (_lock)
         {
@@ -390,4 +465,47 @@ public partial class OnlineCache(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Cache initialized with {userCount} users and {guildCount} guilds")]
     private partial void LogInitialized(int userCount, int guildCount);
+
+    public void AddRole(GuildRole role)
+    {
+        lock (_lock)
+        {
+            if (_guilds.TryGetValue(role.GuildId, out var guild))
+                guild.Roles[role.Id] = new GuildRoleCacheEntry(role);
+        }
+    }
+
+    public void RemoveRole(long guildId, long roleId)
+    {
+        lock (_lock)
+        {
+            if (_guilds.TryGetValue(guildId, out var guild))
+                guild.Roles.Remove(roleId);
+        }
+    }
+
+    public bool AddUserToRole(long guildId, long roleId, long userId)
+    {
+        lock (_lock)
+        {
+            if (!_guilds.TryGetValue(guildId, out var guild) || !guild.Roles.TryGetValue(roleId, out var role))
+                return false;
+
+            role.Users.Add(userId);
+            return true;
+        }
+    }
+
+    public bool RemoveUserFromRole(long guildId, long roleId, long userId)
+    {
+        lock (_lock)
+        {
+            if (!_guilds.TryGetValue(guildId, out var guild) || !guild.Roles.TryGetValue(roleId, out var role))
+                return false;
+
+            role.Users.Remove(userId);
+            return true;
+        }
+    }
+
 }

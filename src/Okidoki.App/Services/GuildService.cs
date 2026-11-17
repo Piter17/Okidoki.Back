@@ -83,7 +83,7 @@ public class GuildService(
                 Id = idGenerator.CreateId(),
                 GuildId = guildId,
                 Name = GuildRole.EveryoneRoleName,
-                Permissions = (ulong)(Permissions.ReadContent | Permissions.SendMessages | Permissions.SendAttachments),
+                Permissions = (Permissions.ReadContent | Permissions.SendMessages | Permissions.SendAttachments),
                 Color = 0x50ffffff,
             };
 
@@ -146,10 +146,10 @@ public class GuildService(
             await onlineCache.InitGuildAsync(new GuildCacheEntry(
                 guild.Id,
                 [.. guild.GuildUsers.Select(x => x.UserId)],
-                [.. guild.Roles.Select(x => x.Id)],
+                guild.Roles.ToDictionary(x => x.Id, x => new GuildRoleCacheEntry(x)),
                 [.. guild.Channels.Select(x => x.Id)]
             ));
-            onlineCache.AddToGuild(guild.Id, ownerId);
+            onlineCache.AddUserToGuild(guild.Id, ownerId);
             await realTimeNotifier.JoinGuildAsync(ownerId, guild, cancellationToken);
 
             return guild;
@@ -222,7 +222,7 @@ public class GuildService(
             Roles = [invitation.Guild.Roles.Everyone]
         }, cancellationToken);
 
-        onlineCache.AddToGuild(invitation.GuildId, userId);
+        onlineCache.AddUserToGuild(invitation.GuildId, userId);
         var addedGuild = await guildRepository.GetByIdAsync(invitation.GuildId, cancellationToken);
         if (addedGuild is not null)
         {
@@ -258,7 +258,7 @@ public class GuildService(
 
         if (result)
         {
-            onlineCache.RemoveFromGuild(guildId, userId);
+            onlineCache.RemoveUserFromGuild(guildId, userId);
             await realTimeNotifier.LeaveGuildAsync(userId, guildId, cancellationToken);
         }
 
@@ -291,7 +291,7 @@ public class GuildService(
 
         if (result)
         {
-            onlineCache.RemoveFromGuild(guildId, userId);
+            onlineCache.RemoveUserFromGuild(guildId, userId);
             await realTimeNotifier.LeaveGuildAsync(userId, guildId, cancellationToken);
         }
 
@@ -364,28 +364,53 @@ public class GuildService(
         return removed;
     }
 
-    public async Task<GuildRole> CreateRoleAsync(long guildId, string name, CancellationToken cancellationToken = default)
+    public async Task<GuildRole> CreateRoleAsync(long guildId, string name, Permissions permissions, CancellationToken cancellationToken = default)
     {
         var role = new GuildRole
         {
             Id = idGenerator.CreateId(),
             GuildId = guildId,
             Name = name,
-            Permissions = 0,
+            Permissions = permissions,
+            UsersMembership = [],
         };
 
         await guildRepository.AddRoleAsync(role, cancellationToken);
+        onlineCache.AddRole(role);
         return role;
     }
 
-    public Task<bool> RemoveRoleAsync(long roleId, CancellationToken cancellationToken = default)
-        => guildRepository.RemoveRoleAsync(roleId, cancellationToken);
+    public async Task<bool> RemoveRoleAsync(long guildId, long roleId, CancellationToken cancellationToken = default)
+    {
+        var result = await guildRepository.RemoveRoleAsync(roleId, cancellationToken);
+        onlineCache.RemoveRole(guildId, roleId);
 
-    public Task<bool> AssignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default)
-        => guildRepository.AssignRoleAsync(userId, roleId, cancellationToken);
+        return result;
+    }
 
-    public Task<bool> UnassignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default)
-        => guildRepository.UnassignRoleAsync(userId, roleId, cancellationToken);
+    public async Task<bool> AssignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default)
+    {
+        var guildId = await guildRepository.AssignRoleAsync(userId, roleId, cancellationToken);
+        if (guildId is null)
+            return false;
+
+        if (!onlineCache.AddUserToRole(guildId.Value, roleId, userId))
+            await onlineCache.InitGuildAsync(await guildRepository.GetCacheAsync(guildId.Value, cancellationToken));
+
+        return true;
+    }
+
+    public async Task<bool> UnassignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default)
+    {
+        var guildId = await guildRepository.UnassignRoleAsync(userId, roleId, cancellationToken);
+        if (guildId is null)
+            return false;
+
+        if (!onlineCache.RemoveUserFromRole(guildId.Value, roleId, userId))
+            await onlineCache.InitGuildAsync(await guildRepository.GetCacheAsync(guildId.Value, cancellationToken));
+
+        return true;
+    }
 
     public async Task<GuildProfile?> UpdateImageAsync(long guildId, Stream content, string fileName, string? contentType, CancellationToken cancellationToken = default)
     {

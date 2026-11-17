@@ -1,5 +1,3 @@
-using Okidoki.App.Interfaces.Services;
-
 namespace Okidoki.Api.Initialization;
 
 public class CacheInitalizer(IServiceScopeFactory scopeFactory

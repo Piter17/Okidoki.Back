@@ -21,8 +21,8 @@ public interface IGuildService
     Task<bool> KickUserAsync(long actorId, long guildId, long userId, CancellationToken cancellationToken = default);
     Task<GuildChannel> CreateChannelAsync(long userId, long guildId, long? groupId, string name, ChannelType type, CancellationToken cancellationToken = default);
     Task<bool> RemoveChannelAsync(long userId, long guildId, long channelId, CancellationToken cancellationToken = default);
-    Task<GuildRole> CreateRoleAsync(long guildId, string name, CancellationToken cancellationToken = default);
-    Task<bool> RemoveRoleAsync(long roleId, CancellationToken cancellationToken = default);
+    Task<GuildRole> CreateRoleAsync(long guildId, string name, Permissions permissions, CancellationToken cancellationToken = default);
+    Task<bool> RemoveRoleAsync(long guildId, long roleId, CancellationToken cancellationToken = default);
     Task<bool> AssignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default);
     Task<bool> UnassignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default);
     Task<GuildProfile?> UpdateImageAsync(long guildId, Stream content, string fileName, string? contentType, CancellationToken cancellationToken = default);

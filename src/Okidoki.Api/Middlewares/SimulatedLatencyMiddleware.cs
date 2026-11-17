@@ -1,24 +1,23 @@
+using Microsoft.Extensions.Options;
+
 namespace Okidoki.Api.Middlewares;
 
 public class SimulatedLatencyMiddleware(
     RequestDelegate next,
-    TimeSpan min,
-    TimeSpan max)
+    IOptionsMonitor<SimulatedLatencyOptions> options)
 {
-    private readonly RequestDelegate _next = next;
-    private readonly int _minDelayInMs = (int)min.TotalMilliseconds;
-    private readonly int _maxDelayInMs = (int)max.TotalMilliseconds;
-    private readonly ThreadLocal<Random> _random = new(() => new Random());
+    private readonly ThreadLocal<Random> _random = new();
 
     public async Task Invoke(HttpContext context)
     {
+        var conf = options.CurrentValue;
         int delayInMs = _random.Value?.Next(
-            _minDelayInMs,
-            _maxDelayInMs
+            conf.Min,
+            conf.Max
         ) ?? 0;
 
         await Task.Delay(delayInMs);
-        await _next(context);
+        await next(context);
     }
 }
 
@@ -26,10 +25,11 @@ public static class SimulatedLatencyExtensions
 {
     public static IApplicationBuilder UseSimulatedLatency(
         this IApplicationBuilder app,
-        TimeSpan min,
-        TimeSpan max
+        IConfiguration configuration
     )
     {
-        return app.UseMiddleware<SimulatedLatencyMiddleware>(min, max);
+        return configuration.HasSection<SimulatedLatencyOptions>()
+            ? app.UseMiddleware<SimulatedLatencyMiddleware>()
+            : app;
     }
 }

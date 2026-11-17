@@ -180,11 +180,14 @@ namespace Okidoki.Infrastructure.Migrations
                     b.Property<long>("Id")
                         .HasColumnType("bigint");
 
+                    b.Property<long>("ChannelId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Content")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<long>("GuildChannelId")
+                    b.Property<long?>("GuildChannelId")
                         .HasColumnType("bigint");
 
                     b.Property<DateTime?>("ModifiedTime")
@@ -429,8 +432,8 @@ namespace Okidoki.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<decimal>("Permissions")
-                        .HasColumnType("decimal(20,0)");
+                    b.Property<long>("Permissions")
+                        .HasColumnType("bigint");
 
                     b.HasKey("Id");
 
@@ -528,6 +531,25 @@ namespace Okidoki.Infrastructure.Migrations
                     b.ToTable("Accounts");
                 });
 
+            modelBuilder.Entity("Okidoki.Infrastructure.Data.GuildAuthorizationOutboxMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("GuildId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("GuildAuthorizationOutbox");
+                });
+
             modelBuilder.Entity("GuildMembershipRole", b =>
                 {
                     b.HasOne("Okidoki.Domain.Entities.GuildRole", null)
@@ -599,9 +621,7 @@ namespace Okidoki.Infrastructure.Migrations
                 {
                     b.HasOne("Okidoki.Domain.Entities.GuildChannel", null)
                         .WithMany("Messages")
-                        .HasForeignKey("GuildChannelId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .HasForeignKey("GuildChannelId");
                 });
 
             modelBuilder.Entity("Okidoki.Domain.Entities.FriendRelation", b =>

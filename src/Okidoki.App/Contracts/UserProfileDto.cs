@@ -1,3 +1,5 @@
+using Okidoki.App.Attributes;
+
 namespace Okidoki.App.Contracts;
 
 public sealed class UserProfileDto
