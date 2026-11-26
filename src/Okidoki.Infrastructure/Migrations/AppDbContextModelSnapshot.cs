@@ -428,6 +428,9 @@ namespace Okidoki.Infrastructure.Migrations
                     b.Property<long>("GuildId")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("IsEveryone")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -435,9 +438,16 @@ namespace Okidoki.Infrastructure.Migrations
                     b.Property<long>("Permissions")
                         .HasColumnType("bigint");
 
+                    b.Property<int>("Priority")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("GuildId");
+
+                    b.HasIndex("GuildId", "IsEveryone")
+                        .IsUnique()
+                        .HasFilter("[IsEveryone] = 1");
 
                     b.ToTable("GuildRoles");
                 });

@@ -102,6 +102,9 @@ public class UserRepository(AppDbContext context, ClaimsPrincipal claims, Random
         => context.Accounts
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
+    public Task<User?> GetByUsernameAsync(string username, CancellationToken cancellationToken = default)
+        => context.Accounts.FirstOrDefaultAsync(x => x.Username == username, cancellationToken);
+
 
     public async Task UpdateUserAsync(User user, CancellationToken cancellationToken = default)
     {

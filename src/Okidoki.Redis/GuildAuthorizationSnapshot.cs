@@ -7,9 +7,10 @@ public sealed record GuildAuthorizationSnapshot(
     [property: JsonRequired] long GuildId,
     [property: JsonRequired] long OwnerId,
     [property: JsonRequired] long[] MemberIds,
+    [property: JsonRequired] GuildPermissions EveryonePermissions,
     [property: JsonRequired] GuildAuthorizationRole[] Roles);
 
 public sealed record GuildAuthorizationRole(
     [property: JsonRequired] long RoleId,
-    [property: JsonRequired] Permissions Permissions,
+    [property: JsonRequired] GuildPermissions Permissions,
     [property: JsonRequired] long[] MemberIds);

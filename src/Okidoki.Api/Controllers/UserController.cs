@@ -8,7 +8,7 @@ public class UserController(UserManager<Identity> userManager,
     IEventMediator eventMediator) 
         : BaseController
 {
-        [HttpGet()]
+    [HttpGet()]
     public async Task<Results<Ok<IdentityDto>, NotFound>> GetMe()
     {
         if (await userManager.GetUserAsync(User) is not { } user)
@@ -24,7 +24,9 @@ public class UserController(UserManager<Identity> userManager,
     }
 
     [HttpPatch("SetUserName")]
-    public async Task<Results<NoContent, NotFound>> UpdateUsername([FromQuery] string username, CancellationToken cancellationToken)
+    public async Task<Results<NoContent, NotFound>> UpdateUsername(
+        [FromQuery] string username,
+        CancellationToken cancellationToken)
     {
         var user = await userService.UpdateUsernameAsync(CurrentUserId!.Value, username, cancellationToken);
         return user is null ? TypedResults.NotFound() : TypedResults.NoContent();

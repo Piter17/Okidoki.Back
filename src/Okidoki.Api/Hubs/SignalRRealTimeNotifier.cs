@@ -3,13 +3,15 @@ using Okidoki.App.Contracts;
 using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Interfaces.Services.RealTime;
 using Okidoki.App.Mapping;
+using Okidoki.Domain.Authorization;
 using Okidoki.Domain.Entities;
 
 namespace Okidoki.Api.Hubs;
 
 public sealed class SignalRRealTimeNotifier(
     IHubContext<RealTimeHub, IRealTimeClient> hubContext,
-    IOnlineCache onlineCache)
+    IOnlineCache onlineCache,
+    IGuildAuthorizationService authorization)
     : IRealTimeNotifier
 {
     private IRealTimeClient GuildClient(long guildId)
@@ -18,10 +20,14 @@ public sealed class SignalRRealTimeNotifier(
         return hubContext.Clients.Users(users);
     }
 
-    private IRealTimeClient ChannelClient(long channelId)
+    private async Task<IRealTimeClient> ChannelClientAsync(long channelId, CancellationToken cancellationToken)
     {
-        var users = onlineCache.GetChannelUsers(channelId).Select(x => x.ToString());
-        return hubContext.Clients.Users(users);
+        var guild = onlineCache.GetGuildByChannelId(channelId)
+            ?? throw new InvalidOperationException($"Channel {channelId} is not present in the guild cache.");
+        var candidates = onlineCache.GetChannelUsers(channelId);
+        var users = await authorization.GetAuthorizedUsersAsync(
+            guild.GuildId, candidates, GuildPermissions.ReadContent, cancellationToken);
+        return hubContext.Clients.Users(users.Select(userId => userId.ToString()));
     }
 
     // Client for users that are friends or are on the same guilds
@@ -37,25 +43,36 @@ public sealed class SignalRRealTimeNotifier(
         return hubContext.Clients.Users(user);
     }
 
-    public Task AddMessageAsync(
+    public async Task AddMessageAsync(
         long channelId,
         ChatMessage message,
         CancellationToken cancellationToken = default)
-            => ChannelClient(channelId)
-                .AddMessage(ChatMessageMapper.ToDto(message), cancellationToken);
+    {
+        if (message.ChannelId != channelId)
+            throw new InvalidOperationException("The message does not belong to the notification channel.");
+        var clients = await ChannelClientAsync(channelId, cancellationToken);
+        await clients.AddMessage(ChatMessageMapper.ToDto(message), cancellationToken);
+    }
 
-    public Task EditMessageAsync(
-        long guildId,
+    public async Task EditMessageAsync(
+        long channelId,
         ChatMessage message,
         CancellationToken cancellationToken = default)
-            => GuildClient(guildId)
-                .EditMessage(ChatMessageMapper.ToDto(message));
+    {
+        if (message.ChannelId != channelId)
+            throw new InvalidOperationException("The message does not belong to the notification channel.");
+        var clients = await ChannelClientAsync(channelId, cancellationToken);
+        await clients.EditMessage(ChatMessageMapper.ToDto(message));
+    }
 
-    public Task DeleteMessageAsync(
-        long guildId,
+    public async Task DeleteMessageAsync(
+        long channelId,
         long messageId,
         CancellationToken cancellationToken = default)
-            => GuildClient(guildId).DeleteMessage(messageId);
+    {
+        var clients = await ChannelClientAsync(channelId, cancellationToken);
+        await clients.DeleteMessage(messageId);
+    }
 
     public Task FriendRequestSentAsync(
         long targetUserId,
@@ -88,12 +105,15 @@ public sealed class SignalRRealTimeNotifier(
         CancellationToken cancellationToken = default)
             => GuildClient(guildId).RemovedChannel(guildId, channelId);
 
-    public Task TypingAsync(
+    public async Task TypingAsync(
         long channelId,
         long userId,
         DateTime dateTime,
         CancellationToken cancellationToken = default)
-        => ChannelClient(channelId).Typing(channelId, userId, dateTime);
+    {
+        var clients = await ChannelClientAsync(channelId, cancellationToken);
+        await clients.Typing(channelId, userId, dateTime);
+    }
 
     public Task GuildProfileChangedAsync(
         long guildId,

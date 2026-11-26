@@ -1,4 +1,3 @@
-using Okidoki.App.Services;
 using System.Security.Claims;
 
 namespace Okidoki.Api.Middlewares;
@@ -11,11 +10,8 @@ public class UserContextMiddleware(RequestDelegate next)
 
         if (user?.Identity?.IsAuthenticated is true)
         {
-            if (userContext is UserContext context)
-            {
-                var id = user.FindFirst(ClaimTypes.NameIdentifier)!.Value;
-                context.UserId = long.Parse(id);
-            }
+            var id = user.FindFirst(ClaimTypes.NameIdentifier)!.Value;
+            userContext.UserId = long.Parse(id);
         }
 
         await next(httpContext);

@@ -58,7 +58,9 @@ public class GuildRole
     public Guild Guild { get; set; } = null!;
     public ICollection<GuildMembership> UsersMembership { get; set; } = null!;
     public string Name { get; set; } = null!;
-    public Permissions Permissions { get; set; }
+    public bool IsEveryone { get; set; }
+    public int Priority { get; set; }
+    public GuildPermissions Permissions { get; set; }
     public uint? Color { get; set; }
 }
 

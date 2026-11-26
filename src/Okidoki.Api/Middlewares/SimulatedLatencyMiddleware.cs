@@ -11,12 +11,17 @@ public class SimulatedLatencyMiddleware(
     public async Task Invoke(HttpContext context)
     {
         var conf = options.CurrentValue;
-        int delayInMs = _random.Value?.Next(
-            conf.Min,
-            conf.Max
-        ) ?? 0;
 
-        await Task.Delay(delayInMs);
+        if(conf.Active)
+        {
+            int delayInMs = _random.Value?.Next(
+                conf.Min,
+                conf.Max
+            ) ?? 0;
+
+            await Task.Delay(delayInMs);            
+        }
+        
         await next(context);
     }
 }

@@ -11,5 +11,6 @@ public interface IUserRepository
     Task<string> GetFreeUserNameAsync(string profileName);
     Task<bool> IsUserNameUsedAsync(string profileName);
     Task<User?> GetUserAsync(long id, CancellationToken cancellationToken = default);
+    Task<User?> GetByUsernameAsync(string username, CancellationToken cancellationToken = default);
     Task UpdateUserAsync(User user, CancellationToken cancellationToken = default);
 }

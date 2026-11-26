@@ -1,9 +1,14 @@
+using LiteBus.Commands.Abstractions;
+using LiteBus.Messaging.Abstractions;
 using Microsoft.AspNetCore.SignalR;
 using Okidoki.Api.Extensions;
 using Okidoki.App.Contracts;
+using Okidoki.App.Exceptions;
+using Okidoki.App.Infrastructure.Commands.Channel;
 using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Interfaces.Services.RealTime;
+using Okidoki.Domain.Authorization;
 
 namespace Okidoki.Api.Hubs;
 
@@ -11,28 +16,46 @@ public class RealTimeHub(
     IUserPresence userPresence,
     IUserRepository userRepository,
     IOnlineCache onlineCache,
-    IRealTimeNotifier realTimeNotifier) : Hub<IRealTimeClient>
+    IRealTimeNotifier realTimeNotifier,
+    IGuildAuthorizationService authorization,
+    ICommandMediator commands) : Hub<IRealTimeClient>
 {
-    // public static string GuildGroup(long guildId) => $"guild:{guildId}";
+    public async Task<ChatMessageDto> SendMessage(long channelId, string? content)
+    {
+        if (content is null)
+            throw new HubException("Message content is required.");
 
-    // public async Task JoinGuild(long guildId)
-    // {
-    //     if (!await guildRepository.IsMemberAsync(Context.UserId, guildId))
-    //     {
-    //         throw new HubException("User is not a member of this guild.");
-    //     }
+        try
+        {
+            return await commands.SendAsync(
+                new PostMessageCommand(channelId, content), Context.ConnectionAborted);
+        }
+        catch (LiteBusMessageDeniedException)
+        {
+            throw new HubException("You do not have permission to send messages to this channel.");
+        }
+    }
 
-        // await Groups.AddToGroupAsync(Context.ConnectionId, GuildGroup(guildId));
-    // }
+    public async Task Typing(long channelId)
+    {
+        var guild = onlineCache.GetGuildByChannelId(channelId)
+            ?? throw new HubException("You do not have permission to send typing notifications to this channel.");
+        var userId = Context.UserId;
+        try
+        {
+            await authorization.EnsurePermissionAsync(userId, guild.GuildId, GuildPermissions.SendMessages, Context.ConnectionAborted);
+        }
+        catch (GuildPermissionDeniedException)
+        {
+            throw new HubException("You do not have permission to send typing notifications to this channel.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw new HubException("You do not have permission to send typing notifications to this channel.");
+        }
 
-    // public Task LeaveGuild(long guildId) =>
-    //     Groups.RemoveFromGroupAsync(Context.ConnectionId, GuildGroup(guildId));
-
-
-    // public Task AddFriend()
-
-    public Task Typing(long channelId)
-        => realTimeNotifier.TypingAsync(channelId, Context.UserId, DateTime.UtcNow);
+        await realTimeNotifier.TypingAsync(channelId, userId, DateTime.UtcNow, Context.ConnectionAborted);
+    }
 
     public override async Task OnConnectedAsync()
     {

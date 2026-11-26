@@ -13,7 +13,7 @@ public static class GuildMapper
             Name = entity.GuildProfile?.Name ?? string.Empty,
             Image = entity.GuildProfile?.Image,
             Channels = entity.Channels?.Select(ToDto).ToList() ?? [],
-            Roles = entity.Roles?.Select(ToDto).ToList() ?? [],
+            Roles = entity.Roles?.OrderByDescending(role => role.Priority).ThenBy(role => role.Id).Select(ToDto).ToList() ?? [],
             OwnerId = entity.OwnerId,
             MainChannelId = entity.MainChannelId,
             OwnerUserName = entity.Owner?.Username ?? string.Empty,
@@ -52,6 +52,8 @@ public static class GuildMapper
             Id = entity.Id,
             GuildId = entity.GuildId,
             Name = entity.Name,
+            IsEveryone = entity.IsEveryone,
+            Priority = entity.Priority,
             Permissions = entity.Permissions,
             Color = entity.Color,
         };

@@ -52,7 +52,8 @@ public sealed class GuildAuthorizationOutboxProcessor(
                 guild.Id,
                 guild.OwnerId,
                 [.. guild.GuildUsers.Select(x => x.UserId)],
-                [.. guild.Roles.Select(role => new GuildAuthorizationRole(
+                guild.Roles.Single(role => role.IsEveryone).Permissions,
+                [.. guild.Roles.Where(role => !role.IsEveryone).Select(role => new GuildAuthorizationRole(
                     role.Id, role.Permissions, [.. role.UsersMembership.Select(x => x.UserId)]))]);
             applied = await store.SetAsync(snapshot, version);
         }

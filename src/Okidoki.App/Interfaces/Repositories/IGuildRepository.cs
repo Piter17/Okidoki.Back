@@ -12,6 +12,7 @@ public interface IGuildRepository
     Task<GuildCacheEntry> GetCacheAsync(long guildId, CancellationToken cancellationToken = default);
     Task<bool> IsMemberAsync(long userId, long guildId, CancellationToken cancellationToken = default);
     Task<GuildMembership?> GetMembershipAsync(long userId, long guildId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<GuildMembership>> GetMembershipsAsync(long guildId, CancellationToken cancellationToken = default);
     Task<Guild?> GetByIdAsync(long guildId, CancellationToken cancellationToken = default);
     Task<List<GuildProfile>> GetForUserAsync(long userId, CancellationToken cancellationToken = default);
     Task AddAsync(Guild guild, CancellationToken cancellationToken = default);
@@ -21,12 +22,14 @@ public interface IGuildRepository
     Task AddInvitationAsync(GuildInvitation invitation, CancellationToken cancellationToken = default);
     Task AddChannelAsync(GuildChannel channel, GuildEventLog eventLog, CancellationToken cancellationToken = default);
     Task<bool> RemoveChannelAsync(long guildId, long channelId, GuildEventLog eventLog, CancellationToken cancellationToken = default);
-    Task AddRoleAsync(GuildRole role, CancellationToken cancellationToken = default);
+    Task<long?> GetRoleGuildIdAsync(long roleId, CancellationToken cancellationToken = default);
+    Task<bool> AddRoleAsync(GuildRole role, long actorId, CancellationToken cancellationToken = default);
     Task AddMembershipAsync(GuildMembership membership, CancellationToken cancellationToken = default);
     Task<bool> RemoveMembershipAsync(long guildId, long userId, GuildEventLog eventLog, CancellationToken cancellationToken = default);
-    Task<bool> RemoveRoleAsync(long roleId, CancellationToken cancellationToken = default);
-    Task<long?> AssignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default);
-    Task<long?> UnassignRoleAsync(long userId, long roleId, CancellationToken cancellationToken = default);
+    Task<bool> RemoveRoleAsync(long guildId, long roleId, long actorId, CancellationToken cancellationToken = default);
+    Task<long?> AssignRoleAsync(long guildId, long userId, long roleId, long actorId, CancellationToken cancellationToken = default);
+    Task<long?> UnassignRoleAsync(long guildId, long userId, long roleId, long actorId, CancellationToken cancellationToken = default);
+    Task<bool> MoveRoleAsync(long guildId, long roleId, long? belowRoleId, long actorId, CancellationToken cancellationToken = default);
     Task<GuildProfile?> GetProfileAsync(long guildId, CancellationToken cancellationToken = default);
     Task UpdateProfileAsync(GuildProfile profile, CancellationToken cancellationToken = default);
 

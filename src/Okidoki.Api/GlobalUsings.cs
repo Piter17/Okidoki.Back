@@ -1,4 +1,5 @@
 global using Okidoki.Api.Configuration;
+global using Okidoki.App.Configuration;
 global using Okidoki.App.Contracts;
 global using Okidoki.Api.Controllers;
 global using Okidoki.Api.Extensions;

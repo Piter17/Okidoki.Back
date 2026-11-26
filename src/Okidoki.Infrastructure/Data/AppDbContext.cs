@@ -62,6 +62,10 @@ public class AppDbContext(
             entity.HasKey(x => x.Id);
             entity.HasAlternateKey(x => new { x.Id, x.GuildId });
             entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasIndex(x => x.GuildId);
+            entity.HasIndex(x => new { x.GuildId, x.IsEveryone })
+                .HasFilter("[IsEveryone] = 1")
+                .IsUnique();
 
             entity.HasOne(x => x.Guild)
                 .WithMany(g => g.Roles)

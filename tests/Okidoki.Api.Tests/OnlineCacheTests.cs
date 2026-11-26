@@ -1,4 +1,4 @@
-using AwesomeAssertions;
+
 using Microsoft.Extensions.Logging.Abstractions;
 using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Services;
@@ -15,8 +15,8 @@ public sealed class OnlineCacheTests
         IOnlineCache cache = new OnlineCache(new InMemoryUserPresence(), NullLogger<OnlineCache>.Instance);
         await cache.InitGuildAsync(new GuildCacheEntry(1, [10, 11], new()
         {
-            [2] = new GuildRoleCacheEntry(1, 2, "role", Permissions.ReadContent, [11]),
-            [3] = new GuildRoleCacheEntry(1, 3, "other", Permissions.None, [10]),
+            [2] = new GuildRoleCacheEntry(1, 2, "role", GuildPermissions.ReadContent, [11]),
+            [3] = new GuildRoleCacheEntry(1, 3, "other", GuildPermissions.None, [10]),
         }, []));
 
         cache.AddUserToRole(1, 2, 10).Should().BeTrue();
@@ -37,7 +37,7 @@ public sealed class OnlineCacheTests
         IOnlineCache cache = new OnlineCache(new InMemoryUserPresence(), NullLogger<OnlineCache>.Instance);
         await cache.InitGuildAsync(new GuildCacheEntry(1, [], new()
         {
-            [2] = new GuildRoleCacheEntry(1, 2, "role", Permissions.None, []),
+            [2] = new GuildRoleCacheEntry(1, 2, "role", GuildPermissions.None, []),
         }, []));
 
         cache.AddUserToRole(99, 2, 10).Should().BeFalse();

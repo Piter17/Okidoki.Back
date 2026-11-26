@@ -4,6 +4,8 @@ public class SimulatedLatencyOptions : ConfigBase<SimulatedLatencyOptions>, ICon
 {
     public static string SectionName => "SimulatedLatency";
 
+    public bool Active {get; init;} = false;
+
     public int Min { get; init; }
     public int Max { get; init; }
 }

@@ -1,14 +1,16 @@
-using AwesomeAssertions;
+
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Okidoki.App.Interfaces.Services;
+using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Services;
 using Okidoki.Client.Api;
 using Okidoki.Client.Client;
 using Okidoki.Client.Extensions;
 using Okidoki.Client.Model;
 using Okidoki.Domain.Entities;
+using Okidoki.Domain.Authorization;
 using Okidoki.Infrastructure.Data;
 using System.Net;
 
@@ -43,6 +45,22 @@ public class BaseIntegrationTest(ApiWebApplicationFactory factory,
         await using var scope = Factory.Services.CreateAsyncScope();
         var loader = scope.ServiceProvider.GetRequiredService<ICacheLoader>();
         await loader.InitAsync();
+    }
+
+    protected async Task SetEveryonePermissionsAsync(long guildId, GuildPermissions permissions, CancellationToken token)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var role = await db.GuildRoles.SingleAsync(x => x.GuildId == guildId && x.IsEveryone, token);
+        role.Permissions = permissions;
+        db.GuildAuthorizationOutbox.Add(new GuildAuthorizationOutboxMessage
+        {
+            GuildId = guildId,
+            CreatedAtUtc = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync(token);
+        var repository = scope.ServiceProvider.GetRequiredService<IGuildRepository>();
+        await cache.InitGuildAsync(await repository.GetCacheAsync(guildId, token));
     }
 
     protected Task<UserClient> CreateUserInstance(Okidoki.Client.Model.AccessTokenResponse accessTokenResponse)

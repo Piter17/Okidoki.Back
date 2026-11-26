@@ -14,7 +14,6 @@ public class GetMessagesHandler(
         CancellationToken cancellationToken = default)
     {
         var uid = userContext.UserId;
-        Console.WriteLine(uid);
         var messages = await chatRepository.GetMessagesAsync(
             message.ChannelId,
             message.Direction,

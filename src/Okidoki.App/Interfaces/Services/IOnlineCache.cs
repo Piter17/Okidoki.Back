@@ -7,6 +7,7 @@ public interface IOnlineCache : IReadOnlineCache
     Task FullInitAsync(HashSet<UserCacheEntry> users, HashSet<GuildCacheEntry> guilds, CancellationToken cancellationToken);
     void AddUserToGuild(long guildId, long userId);
     void RemoveUserFromGuild(long guildId, long userId);
+    void AddFriends(long userId, long friendId);
     void AddChannel(long guildId, long channelId);
     void AddRole(GuildRole role);
     void RemoveRole(long guildId, long roleId);

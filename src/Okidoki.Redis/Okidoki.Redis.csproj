@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <ProjectReference Include="../Okidoki.App/Okidoki.App.csproj" />
     <ProjectReference Include="../Okidoki.Domain/Okidoki.Domain.csproj" />
     <ProjectReference Include="..\Okidoki.Infrastructure\Okidoki.Infrastructure.csproj" />
   </ItemGroup>

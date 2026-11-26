@@ -33,7 +33,7 @@ public interface IGuildRoleCacheEntry<out TSet> where TSet : IReadOnlySet<long>
     long GuildId { get; }
     long RoleId { get; }
     string Name { get; }
-    Permissions Permissions { get; }
+    GuildPermissions Permissions { get; }
     TSet Users { get; }
 }
 
@@ -59,7 +59,7 @@ public record GuildRoleCacheEntry(
     long GuildId,
     long RoleId,
     string Name,
-    Permissions Permissions,
+    GuildPermissions Permissions,
     HashSet<long> Users
 ) : IGuildRoleCacheEntry<HashSet<long>>
 {
@@ -84,7 +84,7 @@ public record GuildRoleCacheDumpEntry(
     long GuildId,
     long RoleId,
     string Name,
-    Permissions Permissions,
+    GuildPermissions Permissions,
     IReadOnlySet<long> Users
 ) : IGuildRoleCacheEntry<IReadOnlySet<long>>;
 
@@ -167,22 +167,24 @@ public class ReadonlyOnlineCache : IReadOnlineCache
 
     public IReadOnlySet<long> GetAllKnownUsers(long userId)
     {
-        var user = _users[userId];
-        var result = new HashSet<long>(user.Friends)
+        lock (_lock)
         {
-            userId
-        };
-
-        foreach (var guildId in user.Guilds)
-        {
-            if (_guilds.TryGetValue(guildId, out var guild))
+            var user = _users[userId];
+            var result = new HashSet<long>(user.Friends)
             {
-                foreach (var uid in guild.Users)
-                    result.Add(uid);
-            }
-        }
+                userId
+            };
 
-        return result;
+            foreach (var guildId in user.Guilds)
+            {
+                if (_guilds.TryGetValue(guildId, out var guild))
+                {
+                    foreach (var uid in guild.Users)
+                        result.Add(uid);
+                }
+            }
+            return result;
+        }
     }
 
     public IReadOnlySet<long> GetGuildUsers(long guildId)
@@ -351,6 +353,17 @@ public partial class OnlineCache(
                 user.Guilds.Add(guildId);
 
             AddUserToGuildIndex(guildId, userId);
+        }
+    }
+
+    public void AddFriends(long userId, long friendId)
+    {
+        lock (_lock)
+        {
+            if (_users.TryGetValue(userId, out var user))
+                user.Friends.Add(friendId);
+            if (_users.TryGetValue(friendId, out var friend))
+                friend.Friends.Add(userId);
         }
     }
 

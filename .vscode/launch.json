@@ -6,7 +6,7 @@
     "configurations": [
         {
             "name": "C# Dev Tools: Launch",
-            "type": "devtools",
+            "type": "coreclr",
             "request": "launch",
             "projectPath": "src/Okidoki.Api/Okidoki.Api.csproj",
             "withDebug": true

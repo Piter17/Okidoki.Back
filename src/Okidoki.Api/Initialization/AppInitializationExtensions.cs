@@ -1,4 +1,6 @@
 using IdGen.DependencyInjection;
+using Amazon.Runtime;
+using Amazon.S3;
 using LiteBus.Commands;
 using LiteBus.Events;
 using LiteBus.Extensions.Microsoft.DependencyInjection;
@@ -6,10 +8,13 @@ using LiteBus.Messaging;
 using LiteBus.Queries;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Azure;
+using Microsoft.Extensions.Options;
 using Okidoki.Api.Hubs;
+using Okidoki.Api.Services;
 using Okidoki.App.Infrastructure.Queries.Channel;
 using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services.RealTime;
@@ -32,15 +37,14 @@ public static class AppInitializationExtensions
     {
         services.BindConfig<IdentityOptions>("Identity");
         services.BindConfig<AppOptions>();
+        services.BindConfig<ImageStorageOptions>();
+        services.BindConfig<GuildAuthorizationRedis>();
         services.BindConfig<SimulatedLatencyOptions>();
 
         var instanceId = configuration.GetValue((AppOptions x) => x.InstanceId);
 
         var connectionString = configuration.GetConnectionString("AppDb")
             ?? throw new InvalidOperationException("ConnectionStrings:AppDb must be configured.");
-
-        var storageConnectionString = configuration.GetConnectionString("BlobStorage")
-            ?? throw new InvalidOperationException("ConnectionStrings:BlobStorage must be configured.");
 
         var sqlConnectionString = new SqlConnectionStringBuilder(connectionString)
         {
@@ -73,23 +77,27 @@ public static class AppInitializationExtensions
 
             // liteBus.AddMessaging(_ => { });
             liteBus.AddMessaging(c => c.RegisterFromAssembly(applicationAssembly));
-            liteBus.AddCommands(c => c.RegisterFromAssembly(applicationAssembly));
+            liteBus.AddCommands(c =>
+            {
+                c.RegisterFromAssembly(applicationAssembly);
+                c.RegisterFromAssembly(typeof(AuthCommandHandler).Assembly);
+            });
             liteBus.AddQueries(q => q.RegisterFromAssembly(applicationAssembly));
             liteBus.AddEvents(e => e.RegisterFromAssembly(applicationAssembly));
         });
 
         services.AddHttpContextAccessor();
+        services.AddSingleton<HubUserContextAccessor>();
         services.AddScoped<UserContext>();
         services.AddScoped<IUserContext>(sp =>
         {
             // LiteBus uses a separate dispatch scope; share the current request's user context.
             var requestServices = sp.GetRequiredService<IHttpContextAccessor>().HttpContext?.RequestServices;
-            return (requestServices ?? sp).GetRequiredService<UserContext>();
+            var fallback = (requestServices ?? sp).GetRequiredService<UserContext>();
+            return new HubAwareUserContext(sp.GetRequiredService<HubUserContextAccessor>(), fallback);
         });
         services.AddSingleton<IEmailSender<Identity>, NoOpEmailSender>();
-        services.AddAzureClients(x => x.AddBlobServiceClient(storageConnectionString));
-        services.AddScoped<IImageStorageService, AzureBlobImageStorageService>();
-        services.AddSingleton<IImageStorageSecureService, ImageStorageSecureService>();
+        services.AddImageStorage(configuration);
         services.AddSingleton<ISecureStringGenerator, SecureStringGenerator>();
         services.AddSingleton<Random>(_ => Random.Shared);
 
@@ -101,33 +109,53 @@ public static class AppInitializationExtensions
         services.AddScoped<IGuildRepository, GuildRepository>();
         services.AddScoped<IFriendRepository, FriendRepository>();
         services.AddScoped<IChatRepository, ChatRepository>();
+        services.AddSingleton<GuildAuthorizationMetrics>();
+        services.AddScoped<GuildAuthorizationOutboxMonitor>();
+        services.AddHostedService<GuildAuthorizationOutboxMonitorWorker>();
 
-        if (configuration.GetValue<bool>("GuildAuthorizationRedis:Enabled"))
+        var redisPublisherEnabled = configuration.GetValue((GuildAuthorizationRedis x) => x.Enabled);
+        var redisAuthorizationEnabled = configuration.GetValue((GuildAuthorizationRedis x) => x.AuthorizationEnabled);
+        if (redisPublisherEnabled || redisAuthorizationEnabled)
         {
-            var redisConnection = configuration.GetConnectionString("Redis")
-                ?? throw new InvalidOperationException("ConnectionStrings:Redis must be configured.");
-            var keyPrefix = configuration["GuildAuthorizationRedis:KeyPrefix"];
-            if (string.IsNullOrWhiteSpace(keyPrefix))
-                throw new InvalidOperationException("GuildAuthorizationRedis:KeyPrefix must be configured.");
-
-            var redisOptions = ConfigurationOptions.Parse(redisConnection);
-            redisOptions.AbortOnConnectFail = false;
-            services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisOptions));
+            services.AddSingleton<IConnectionMultiplexer>(sp =>
+            {
+                _ = sp.GetRequiredService<IOptions<GuildAuthorizationRedis>>().Value;
+                var redisOptions = ConfigurationOptions.Parse(configuration.GetConnectionString("Redis")!);
+                redisOptions.AbortOnConnectFail = false;
+                return ConnectionMultiplexer.Connect(redisOptions);
+            });
             services.AddSingleton(sp => new RedisGuildAuthorizationStore(
-                sp.GetRequiredService<IConnectionMultiplexer>(), keyPrefix));
-            services.AddScoped<GuildAuthorizationOutboxProcessor>();
-            services.AddHostedService<GuildAuthorizationOutboxWorker>();
+                sp.GetRequiredService<IConnectionMultiplexer>(),
+                sp.GetRequiredService<IOptions<GuildAuthorizationRedis>>().Value.KeyPrefix));
+
+            if (redisPublisherEnabled)
+            {
+                services.AddScoped<GuildAuthorizationOutboxProcessor>();
+                services.AddHostedService<GuildAuthorizationOutboxWorker>();
+            }
         }
 
+        services.AddScoped<SqlGuildAuthorizationDataSource>();
+        if (redisAuthorizationEnabled)
+        {
+            services.AddScoped<IGuildAuthorizationDataSource, RedisGuildAuthorizationDataSource>();
+        }
+        else
+        {
+            services.AddScoped<IGuildAuthorizationDataSource>(sp => sp.GetRequiredService<SqlGuildAuthorizationDataSource>());
+        }
+        services.AddScoped<IGuildAuthorizationService>(sp => new GuildAuthorizationService(
+            sp.GetRequiredService<SqlGuildAuthorizationDataSource>(),
+            sp.GetRequiredService<IGuildAuthorizationDataSource>()));
+
         services.AddScoped<IUserProfileService, UserProfileService>();
+        services.AddScoped<AuthOperations>();
         services.AddScoped<IUserService, UserService>();
-        services.AddScoped<IFriendService, FriendService>();
-        services.AddScoped<IGuildAuthorizationService, GuildAuthorizationService>();
-        services.AddScoped<IGuildService, GuildService>();
-        services.AddScoped<IChatService, ChatService>();
+        services.AddScoped<IGuildInvitationService, GuildInvitationService>();
 
         services.AddSignalR(options =>
         {
+            options.AddFilter<UserContextHubFilter>();
             // options.KeepAliveInterval = TimeSpan.FromSeconds(10);
             // options.ClientTimeoutInterval = TimeSpan.FromSeconds(30);
         });
@@ -137,5 +165,33 @@ public static class AppInitializationExtensions
         services.AddSingleton<IOnlineCache, OnlineCache>();
 
         return services;
+    }
+
+    private static void AddImageStorage(this IServiceCollection services, IConfiguration configuration)
+    {
+        var provider = configuration.GetValue((ImageStorageOptions x) => x.Provider);
+        if (provider == ImageStorageProvider.Azure)
+        {
+            var connectionString = configuration.GetConnectionString("BlobStorage")
+                ?? throw new InvalidOperationException("ConnectionStrings:BlobStorage must be configured.");
+            services.AddAzureClients(x => x.AddBlobServiceClient(connectionString));
+            services.AddScoped<IImageStorageService, AzureBlobImageStorageService>();
+            services.AddSingleton<IImageStorageSecureService, ImageStorageSecureService>();
+            return;
+        }
+
+        if (provider != ImageStorageProvider.R2)
+            throw new InvalidOperationException("ImageStorage:Provider must be Azure or R2.");
+
+        services.BindConfig<R2StorageOptions>(options => options.ErrorOnUnknownConfiguration = true);
+        services.AddSingleton<IAmazonS3>(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<R2StorageOptions>>().Value;
+            return new AmazonS3Client(new BasicAWSCredentials(options.AccessKeyId!, options.SecretAccessKey!),
+                new AmazonS3Config { ServiceURL = options.GetEndpoint().ToString(), AuthenticationRegion = "auto", ForcePathStyle = true });
+        });
+        services.AddSingleton<R2ImageStorageService>();
+        services.AddSingleton<IImageStorageService>(sp => sp.GetRequiredService<R2ImageStorageService>());
+        services.AddSingleton<IImageStorageSecureService>(sp => sp.GetRequiredService<R2ImageStorageService>());
     }
 }

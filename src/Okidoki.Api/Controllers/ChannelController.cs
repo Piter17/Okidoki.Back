@@ -11,14 +11,11 @@ public class ChannelController(
     ICommandMediator commandMediator) 
     : BaseController
 {
-    private const string channelId = "{channelId:long}";
-
-
-    [HttpGet(channelId)]
+    [HttpGet("{channelId:SnowflakeId}")]
     public async Task<ActionResult<IReadOnlyList<ChatMessageDto>>> GetMessages(
-        long channelId,
-        long? cursor,
-        QueryDirection direction,
+        [FromRoute]SnowflakeId channelId,
+        [FromQuery]SnowflakeId? cursor,
+        [FromQuery]QueryDirection direction,
         CancellationToken cancellationToken = default)
     {
         var query = new GetMessagesQuery(
@@ -31,24 +28,34 @@ public class ChannelController(
         return Ok(entities);
     }
 
-    [HttpPost(channelId)]
-    public async Task<ActionResult<ChatMessageDto>> SendMessage(PostMessageCommand command, CancellationToken cancellationToken)
+    [HttpPost("{channelId:SnowflakeId}")]
+    public async Task<ActionResult<ChatMessageDto>> SendMessage(
+        [FromRoute]SnowflakeId channelId,
+        [FromBody] SendMessageRequest request,
+        CancellationToken cancellationToken)
     {
-        var entity = await commandMediator.SendAsync(command, cancellationToken);
+        var entity = await commandMediator.SendAsync(new PostMessageCommand(channelId, request.Content), cancellationToken);
         return Ok(entity);
     }
 
-    [HttpPatch(channelId)]
-    public async Task<ActionResult<ChatMessageDto>> EditMessage(EditMessageCommand command, CancellationToken cancellationToken)
+    [HttpPatch("{channelId:SnowflakeId}")]
+    public async Task<ActionResult<ChatMessageDto>> EditMessage(
+        [FromRoute]SnowflakeId channelId,
+        [FromBody] EditMessageRequest request,
+        CancellationToken cancellationToken)
     {
-        var entity = await commandMediator.SendAsync(command, cancellationToken);
+        var entity = await commandMediator.SendAsync(
+            new EditMessageCommand(channelId, request.MessageId, request.Content), cancellationToken);
         return Ok(entity);
     }
 
-    [HttpDelete(channelId)]
-    public async Task<IActionResult> DeleteMessage(DeleteMessageCommand command, CancellationToken cancellationToken)
+    [HttpDelete("{channelId:SnowflakeId}")]
+    public async Task<IActionResult> DeleteMessage(
+        [FromRoute]SnowflakeId channelId,
+        [FromBody] DeleteMessageRequest request,
+        CancellationToken cancellationToken)
     {
-        await commandMediator.SendAsync(command, cancellationToken);
+        await commandMediator.SendAsync(new DeleteMessageCommand(channelId, request.MessageId), cancellationToken);
         return NoContent();
     }
 }
