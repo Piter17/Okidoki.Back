@@ -7,6 +7,7 @@ namespace Okidoki.App.Handlers.Commands.Guild;
 
 public sealed class CreateGuildInvitationHandler(
     IGuildRepository guildRepository,
+    IGuildInvitationRepository invitations,
     IUserRepository userRepository,
     IIdGenerator<long> idGenerator,
     ISecureStringGenerator secureStringGenerator,
@@ -30,7 +31,7 @@ public sealed class CreateGuildInvitationHandler(
         };
         guild.Invitations ??= [];
         guild.Invitations.Add(invitation);
-        await guildRepository.AddInvitationAsync(invitation, cancellationToken);
+        await invitations.AddInvitationAsync(invitation, cancellationToken);
         return GuildMapper.ToDto(invitation);
     }
 }

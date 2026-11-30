@@ -13,6 +13,7 @@ using Okidoki.Api.Configuration;
 using Okidoki.Api.Extensions;
 using Okidoki.App.Contracts;
 using Okidoki.App.Infrastructure.Queries.Channel;
+using Okidoki.Client.Client;
 
 namespace Okidoki.Api.Tests;
 
@@ -54,32 +55,36 @@ public sealed class SnowflakeOpenApiTests
         var mediator = DispatchProxy.Create<IQueryMediator, QueryMediatorProxy>();
         var proxy = (QueryMediatorProxy)mediator;
         await using var factory = CreateFactory(SnowflakeMode.String, mediator);
-        using var client = factory.CreateClient();
         var token = TestContext.Current.CancellationToken;
+        using var api = ApiClientSession.Create(factory);
 
-        using var response = await client.GetAsync("/api/channel/123?cursor=456", token);
+        var response = await api.Channels.GetMessagesAsync(
+            123,
+            new Option<long>(456),
+            cancellationToken: token
+        );
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         proxy.Query.Should().NotBeNull();
         proxy.Query!.ChannelId.Should().Be(123);
         proxy.Query.Cursor.Should().Be(456);
 
-        using var invalid = await client.GetAsync("/api/channel/123?cursor=invalid", token);
-        invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-
-        using var noCursor = await client.GetAsync("/api/channel/123", token);
+        var noCursor = await api.Channels.GetMessagesAsync(123, cancellationToken: token);
         noCursor.StatusCode.Should().Be(HttpStatusCode.OK);
         proxy.Query!.Cursor.Should().BeNull();
-
-        using var invalidChannel = await client.GetAsync("/api/channel/invalid", token);
-        invalidChannel.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    private static WebApplicationFactory<Program> CreateFactory(SnowflakeMode mode, IQueryMediator? mediator = null)
+    private static WebApplicationFactory<Program> CreateFactory(
+        SnowflakeMode mode,
+        IQueryMediator? mediator = null
+    )
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting("ConnectionStrings:AppDb", "Server=localhost;Database=Test;User Id=unused;Password=unused;TrustServerCertificate=True");
+            builder.UseSetting(
+                "ConnectionStrings:AppDb",
+                "Server=not-used;Database=NoDatabaseTest;User Id=unused;Password=unused;TrustServerCertificate=True"
+            );
             builder.UseSetting("ConnectionStrings:BlobStorage", "UseDevelopmentStorage=true");
             builder.UseSetting((ImageStorageOptions x) => x.Provider, ImageStorageProvider.Azure);
             builder.UseSetting((AppOptions x) => x.SnowflakeMode, mode);

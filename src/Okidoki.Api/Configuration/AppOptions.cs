@@ -1,6 +1,5 @@
 namespace Okidoki.Api.Configuration;
 
-
 public class AppOptions : ConfigBase<AppOptions>, IConfigSection
 {
     public static string SectionName => "AppConfig";

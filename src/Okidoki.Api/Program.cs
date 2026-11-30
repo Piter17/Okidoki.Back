@@ -13,6 +13,7 @@ using Okidoki.Api.Json;
 using LiteBus.Messaging;
 using LiteBus.Messaging.Abstractions;
 using Okidoki.Api.Services;
+using Okidoki.App.Infrastructure.Commands.Friend;
 
 if (args.Length > 0 && args[0] == "rebuild-guild-authorization")
 {
@@ -30,6 +31,7 @@ if (isOpenApiGeneration)
     builder.Configuration["ConnectionStrings:BlobStorage"] ??= "UseDevelopmentStorage=true";
     builder.Configuration.SetValue((ImageStorageOptions x) => x.Provider, ImageStorageProvider.Azure);
     builder.Configuration.SetValue((AppOptions x) => x.JsonLongAsString, false);
+    builder.Configuration.SetValue((AppOptions x) => x.SnowflakeMode, SnowflakeMode.Long);
 }
 else
 {
@@ -86,6 +88,17 @@ if (!isOpenApiGeneration)
         ExceptionHandler = async context =>
         {
             var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
+            if (exception is FriendRequestValidationException friendRequest)
+            {
+                context.Response.StatusCode = friendRequest.Outcome switch
+                {
+                    SendFriendRequestOutcome.TargetNotFound => StatusCodes.Status404NotFound,
+                    SendFriendRequestOutcome.Self => StatusCodes.Status400BadRequest,
+                    SendFriendRequestOutcome.AlreadyFriends => StatusCodes.Status409Conflict,
+                    _ => throw new InvalidOperationException($"Unknown friend request validation outcome: {friendRequest.Outcome}."),
+                };
+                return;
+            }
             if (exception is LiteBusMessageInvalidException invalid)
             {
                 context.Response.StatusCode = StatusCodes.Status400BadRequest;

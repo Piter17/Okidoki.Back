@@ -5,34 +5,48 @@ namespace Okidoki.App.Services;
 
 public sealed class GuildInvitationService(
     IGuildRepository guildRepository,
+    IGuildInvitationRepository invitations,
+    IGuildMutationTransaction transactions,
     IOnlineCache onlineCache,
     IRealTimeNotifier realTimeNotifier) : IGuildInvitationService
 {
     public Task<GuildInvitation?> GetInvitationAsync(string invitationCode, CancellationToken cancellationToken = default)
-        => guildRepository.GetInvitationAsync(invitationCode, cancellationToken);
+        => invitations.GetInvitationAsync(invitationCode, cancellationToken);
 
     public async Task<Guild?> AcceptInvitationAsync(long userId, string invitationCode, CancellationToken cancellationToken = default)
     {
-        var invitation = await guildRepository.GetInvitationFullAsync(invitationCode, cancellationToken);
-        if (invitation?.Guild is null)
+        if (await invitations.FindGuildIdAsync(invitationCode, cancellationToken) is not long guildId)
             return null;
 
-        if (invitation.Guild.GuildUsers.Any(x => x.UserId == userId))
-            return invitation.Guild;
-
-        await guildRepository.AddMembershipAsync(new GuildMembership
+        var (guild, joined) = await transactions.ExecuteAsync<(Guild?, bool)>(guildId, async ct =>
         {
-            GuildId = invitation.GuildId,
-            UserId = userId,
-            Roles = []
+            if (await invitations.FindValidInvitationIdAsync(guildId, invitationCode, ct) is not long invitationId)
+                return (null, false);
+
+            var isMember = await guildRepository.IsMemberAsync(userId, guildId, ct);
+            if (!isMember)
+            {
+                if (!await invitations.TryConsumeUseAsync(invitationId, ct))
+                    return (null, false);
+
+                await guildRepository.AddMembershipAsync(new GuildMembership
+                {
+                    GuildId = guildId,
+                    UserId = userId,
+                    Roles = [],
+                }, ct);
+            }
+
+            var guild = await guildRepository.GetByIdAsync(guildId, ct)
+                ?? throw new InvalidOperationException($"Guild {guildId} not found while accepting its invitation.");
+            return (guild, !isMember);
         }, cancellationToken);
 
-        onlineCache.AddUserToGuild(invitation.GuildId, userId);
-        var addedGuild = await guildRepository.GetByIdAsync(invitation.GuildId, cancellationToken);
-        if (addedGuild is not null)
-            await realTimeNotifier.JoinGuildAsync(userId, addedGuild, cancellationToken);
-
-        await guildRepository.IncrementInvitationUsesAsync(invitation.Id);
-        return await guildRepository.GetByIdAsync(invitation.GuildId, cancellationToken);
+        if (guild is not null && joined)
+        {
+            onlineCache.AddUserToGuild(guildId, userId);
+            await realTimeNotifier.JoinGuildAsync(userId, guild, cancellationToken);
+        }
+        return guild;
     }
 }

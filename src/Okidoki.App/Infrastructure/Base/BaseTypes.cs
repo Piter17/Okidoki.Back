@@ -1,14 +1,13 @@
-
 using LiteBus.Commands.Abstractions;
-using LiteBus.Queries.Abstractions;
 using LiteBus.Messaging.Abstractions;
+using LiteBus.Queries.Abstractions;
 using Okidoki.Domain.Authorization;
 
 namespace Okidoki.App.Infrastructure.Base;
 
 public interface IGuildChannelOperation
 {
-    long ChannelId {get;}
+    long ChannelId { get; }
 }
 
 public interface IGuildMessageOperation : IGuildChannelOperation
@@ -27,16 +26,23 @@ public interface IGuildRoleOperation
 }
 
 public interface IChannelQuery : IQuery, IGuildChannelOperation;
+
 public interface IChannelQuery<T> : IQuery<T>, IChannelQuery;
 
 public interface IChannelCommand : ICommand, IGuildChannelOperation;
+
 public interface IChannelCommand<T> : ICommand<T>, IChannelCommand;
+
 public interface IGuildQuery : IQuery, IGuildAdministrativeOperation;
+
 public interface IGuildQuery<T> : IQuery<T>, IGuildQuery;
 
 public interface IGuildCommand : ICommand, IGuildAdministrativeOperation;
+
 public interface IGuildCommand<T> : ICommand<T>, IGuildCommand;
+
 public interface IGuildRoleCommand : ICommand, IGuildRoleOperation;
+
 public interface IGuildRoleCommand<T> : ICommand<T>, IGuildRoleCommand;
 
 public interface IValidatableCommand : ICommand
@@ -47,8 +53,10 @@ public interface IValidatableCommand : ICommand
 public sealed class CommandValidator<TCommand> : ICommandValidator<TCommand>
     where TCommand : IValidatableCommand
 {
-    public Task<Validity> ValidateAsync(TCommand command, CancellationToken cancellationToken = default)
-        => command.ValidateAsync(cancellationToken);
+    public Task<Validity> ValidateAsync(
+        TCommand command,
+        CancellationToken cancellationToken = default
+    ) => command.ValidateAsync(cancellationToken);
 }
 
 [AttributeUsage(AttributeTargets.Class)]

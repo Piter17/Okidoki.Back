@@ -81,6 +81,19 @@ public sealed class SignalRRealTimeNotifier(
             => SingleUserClient(targetUserId)
                 .FriendRequest(UserProfileMapper.ToDto(userProfile));
 
+    public Task FriendRequestRevokedAsync(
+        long targetUserId,
+        long senderId,
+        CancellationToken cancellationToken = default)
+            => SingleUserClient(targetUserId).FriendRequestRevoked(senderId);
+
+    public Task FriendAddedAsync(
+        long userId,
+        User friend,
+        DateTime createdAt,
+        CancellationToken cancellationToken = default)
+            => SingleUserClient(userId).FriendAdded(FriendMapper.ToDto(friend, createdAt));
+
     public Task JoinGuildAsync(
         long userId,
         Guild guild,

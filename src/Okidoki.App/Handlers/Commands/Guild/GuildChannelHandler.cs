@@ -1,4 +1,5 @@
 using IdGen;
+using LiteBus.Messaging.Abstractions;
 using Okidoki.App.Infrastructure.Commands.Guild;
 using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services.RealTime;
@@ -6,19 +7,21 @@ using Okidoki.App.Mapping;
 
 namespace Okidoki.App.Handlers.Commands.Guild;
 
+[HandlerPriority(HandlerPriorities.UnitOfWork + 1)]
 public sealed class GuildChannelHandler(
     IGuildRepository guildRepository,
     IOnlineCache onlineCache,
     IRealTimeNotifier realTimeNotifier,
     IIdGenerator<long> idGenerator,
-    IUserContext userContext)
+    IExecutionContext execution)
     : ICommandHandler<CreateGuildChannelCommand, GuildChannelDto>,
-      ICommandHandler<RemoveGuildChannelCommand, bool>
+      ICommandHandler<RemoveGuildChannelCommand, bool>,
+      ICommandCompletionHandler<CreateGuildChannelCommand, GuildChannelDto>,
+      ICommandCompletionHandler<RemoveGuildChannelCommand, bool>
 {
     public async Task<GuildChannelDto> HandleAsync(CreateGuildChannelCommand command, CancellationToken cancellationToken = default)
     {
-        var guild = await guildRepository.GetByIdAsync(command.GuildId, cancellationToken)
-            ?? throw new InvalidOperationException($"Guild {command.GuildId} not found.");
+        var guild = execution.Data.Get<Okidoki.Domain.Entities.Guild>();
         var channel = new GuildChannel
         {
             Id = idGenerator.CreateId(),
@@ -28,40 +31,39 @@ public sealed class GuildChannelHandler(
             Type = command.Type,
             OrderNumber = guild.Channels?.Count > 0 ? guild.Channels.Max(x => x.OrderNumber) + 1 : 0,
         };
-        await guildRepository.AddChannelAsync(channel, new GuildEventLog
-        {
-            Id = idGenerator.CreateId(),
-            GuildId = command.GuildId,
-            EventType = GuildEventType.ChannelAdded,
-            EntityId = channel.Id,
-            CreatedAt = DateTime.UtcNow,
-            CreatedById = userContext.UserId,
-        }, cancellationToken);
-        onlineCache.AddChannel(command.GuildId, channel.Id);
-        await realTimeNotifier.AddChannelAsync(command.GuildId, channel, cancellationToken);
+        await guildRepository.AddChannelAsync(channel, cancellationToken);
+        execution.Data.Set(channel);
         return GuildMapper.ToDto(channel);
     }
 
-    public async Task<bool> HandleAsync(RemoveGuildChannelCommand command, CancellationToken cancellationToken = default)
+    public Task<bool> HandleAsync(RemoveGuildChannelCommand command, CancellationToken cancellationToken = default)
     {
-        var guild = await guildRepository.GetByIdAsync(command.GuildId, cancellationToken);
-        if (guild is null || !guild.GuildUsers.Any(x => x.UserId == userContext.UserId))
-            return false;
+        var channel = execution.Data.Get<GuildChannel>();
+        guildRepository.RemoveChannel(channel);
+        return Task.FromResult(true);
+    }
 
-        var removed = await guildRepository.RemoveChannelAsync(command.GuildId, command.ChannelId, new GuildEventLog
-        {
-            Id = idGenerator.CreateId(),
-            GuildId = command.GuildId,
-            EventType = GuildEventType.ChannelRemoved,
-            EntityId = command.ChannelId,
-            CreatedAt = DateTime.UtcNow,
-            CreatedById = userContext.UserId,
-        }, cancellationToken);
-        if (removed)
-        {
-            onlineCache.RemoveChannel(command.GuildId, command.ChannelId);
-            await realTimeNotifier.RemoveChannelAsync(command.GuildId, command.ChannelId, cancellationToken);
-        }
-        return removed;
+    public Task HandleCompletionAsync(
+        MessageCompletionContext<CreateGuildChannelCommand, GuildChannelDto> context,
+        CancellationToken cancellationToken)
+    {
+        if (context.Outcome != MediationOutcome.Succeeded)
+            return Task.CompletedTask;
+
+        var channel = execution.Data.Get<GuildChannel>();
+        onlineCache.AddChannel(channel.GuildId, channel.Id);
+        return realTimeNotifier.AddChannelAsync(channel.GuildId, channel, cancellationToken);
+    }
+
+    public Task HandleCompletionAsync(
+        MessageCompletionContext<RemoveGuildChannelCommand, bool> context,
+        CancellationToken cancellationToken)
+    {
+        if (context.Outcome != MediationOutcome.Succeeded || context.MessageResult is false)
+            return Task.CompletedTask;
+
+        var channel = execution.Data.Get<GuildChannel>();
+        onlineCache.RemoveChannel(channel.GuildId, channel.Id);
+        return realTimeNotifier.RemoveChannelAsync(channel.GuildId, channel.Id, cancellationToken);
     }
 }

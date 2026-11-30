@@ -20,6 +20,39 @@ namespace Okidoki.Api.Tests;
 public sealed class SignalRNotificationUnitTests
 {
     [Fact]
+    public async Task FriendNotificationsRouteToRecipientAndCarryClientPayload()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var hub = new RecordingHubContext();
+        var cache = new OnlineCache(new InMemoryUserPresence(), NullLogger<OnlineCache>.Instance);
+        var source = new BatchSource();
+        var notifier = new SignalRRealTimeNotifier(hub, cache, new GuildAuthorizationService(source, source));
+        var friend = new User { Id = 20, Username = "friend", Nickname = "nickname" };
+        var createdAt = DateTime.UtcNow;
+
+        await notifier.FriendRequestSentAsync(10, friend, token);
+        hub.LastUsers.Should().Equal(10L);
+        hub.LastEvent.Should().Be("friend-request");
+        hub.LastPayload.Should().BeOfType<UserProfileDto>().Which.Id.Value.Should().Be(friend.Id);
+
+        await notifier.FriendRequestRevokedAsync(10, friend.Id, token);
+        hub.LastUsers.Should().Equal(10L);
+        hub.LastEvent.Should().Be("friend-request-revoked");
+        hub.LastPayload.Should().Be(friend.Id);
+
+        await notifier.FriendAddedAsync(10, friend, createdAt, token);
+        hub.LastUsers.Should().Equal(10L);
+        hub.LastEvent.Should().Be("friend-added");
+        hub.LastPayload.Should().BeEquivalentTo(new FriendDto
+        {
+            UserId = friend.Id,
+            UserName = friend.Username,
+            Nickname = friend.Nickname,
+            CreatedAt = createdAt,
+        });
+    }
+
+    [Fact]
     public async Task NotificationsReadAuthorizationOnceAndFailClosedOnErrors()
     {
         var token = TestContext.Current.CancellationToken;
@@ -66,6 +99,7 @@ public sealed class SignalRNotificationUnitTests
     }
 }
 
+[Collection(SqlIntegrationCollection.Name)]
 public sealed class SignalRNotificationTests(ApiWebApplicationFactory factory, ITestOutputHelper output)
     : BaseIntegrationTest(factory, output), IClassFixture<ApiWebApplicationFactory>
 {
@@ -130,20 +164,20 @@ public sealed class SignalRNotificationTests(ApiWebApplicationFactory factory, I
         var denied = await RegisterAsync("signalr-denied");
         var admin = await RegisterAsync("signalr-admin");
         var outsider = await RegisterAsync("signalr-outsider");
-        var guild = await owner.CreateGuild("signalr-guild");
-        var invitation = await owner.CreateGuildInvitation(guild.Id, 3);
-        await reader.JoinGuild(invitation.Code);
-        await denied.JoinGuild(invitation.Code);
-        await admin.JoinGuild(invitation.Code);
+        var guild = await owner.Guilds.Create("signalr-guild");
+        var invitation = await owner.Guilds.CreateInvitation(guild.Id, 3);
+        await reader.Guilds.Join(invitation.Code);
+        await denied.Guilds.Join(invitation.Code);
+        await admin.Guilds.Join(invitation.Code);
         await SetEveryonePermissionsAsync(guild.Id, GuildPermissions.None, token);
-        var adminRole = await owner.CreateRole(guild.Id, "admin", GuildPermissions.Administrator);
-        var sendRole = await owner.CreateRole(guild.Id, "send-only", GuildPermissions.SendMessages);
-        var readRole = await owner.CreateRole(guild.Id, "read-only", GuildPermissions.ReadContent);
+        var adminRole = await owner.Guilds.CreateRole(guild.Id, "admin", GuildPermissions.Administrator);
+        var sendRole = await owner.Guilds.CreateRole(guild.Id, "send-only", GuildPermissions.SendMessages);
+        var readRole = await owner.Guilds.CreateRole(guild.Id, "read-only", GuildPermissions.ReadContent);
 
         await using var scope = Factory.Services.CreateAsyncScope();
-        (await owner.AssignRoleStatus(readRole.Id, reader.UserId, token)).Should().Be(HttpStatusCode.NoContent);
-        (await owner.AssignRoleStatus(sendRole.Id, denied.UserId, token)).Should().Be(HttpStatusCode.NoContent);
-        (await owner.AssignRoleStatus(adminRole.Id, admin.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+        (await owner.Guilds.AssignRoleStatus(readRole.Id, reader.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+        (await owner.Guilds.AssignRoleStatus(sendRole.Id, denied.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+        (await owner.Guilds.AssignRoleStatus(adminRole.Id, admin.UserId, token)).Should().Be(HttpStatusCode.NoContent);
         cache.AddUserToGuild(guild.Id, outsider.UserId);
 
         var hub = new RecordingHubContext();
@@ -186,7 +220,7 @@ public sealed class SignalRNotificationTests(ApiWebApplicationFactory factory, I
         await realTimeHub.Invoking(x => x.Typing(channelId)).Should().ThrowAsync<HubException>();
         hub.EventCount.Should().Be(sentBeforeDenial);
         caller.UserId = denied.UserId;
-        (await owner.UnassignRoleStatus(sendRole.Id, denied.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+        (await owner.Guilds.UnassignRoleStatus(sendRole.Id, denied.UserId, token)).Should().Be(HttpStatusCode.NoContent);
         await realTimeHub.Invoking(x => x.Typing(channelId)).Should().ThrowAsync<HubException>();
         await realTimeHub.Invoking(x => x.Typing(-1)).Should().ThrowAsync<HubException>();
         hub.EventCount.Should().Be(sentBeforeDenial);
@@ -204,7 +238,7 @@ public sealed class SignalRNotificationTests(ApiWebApplicationFactory factory, I
         await realTimeHub.Invoking(x => x.Typing(channelId)).Should().ThrowAsync<OperationCanceledException>();
         hub.EventCount.Should().Be(sentBeforeCancellation);
 
-        (await owner.UnassignRoleStatus(readRole.Id, reader.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+        (await owner.Guilds.UnassignRoleStatus(readRole.Id, reader.UserId, token)).Should().Be(HttpStatusCode.NoContent);
         await notifier.AddMessageAsync(channelId, message, token);
         hub.LastUsers.Should().BeEquivalentTo([owner.UserId, admin.UserId]);
         var sent = hub.EventCount;
@@ -232,6 +266,7 @@ internal sealed class RecordingHubContext : IHubContext<RealTimeHub, IRealTimeCl
     private IReadOnlyList<long> selectedUsers = [];
     public IReadOnlyList<long> LastUsers { get; private set; } = [];
     public string? LastEvent { get; private set; }
+    public object? LastPayload { get; private set; }
     public int EventCount { get; private set; }
 
     public IHubClients<IRealTimeClient> Clients => this;
@@ -250,9 +285,10 @@ internal sealed class RecordingHubContext : IHubContext<RealTimeHub, IRealTimeCl
         return this;
     }
 
-    private Task Record(string name)
+    private Task Record(string name, object? payload = null)
     {
         LastEvent = name;
+        LastPayload = payload;
         LastUsers = selectedUsers;
         EventCount++;
         return Task.CompletedTask;
@@ -262,7 +298,9 @@ internal sealed class RecordingHubContext : IHubContext<RealTimeHub, IRealTimeCl
     public Task EditMessage(ChatMessageDto modified) => Record("edit");
     public Task DeleteMessage(long id) => Record("delete");
     public Task Typing(long channelId, long userId, DateTime dateTime) => Record("typing");
-    public Task FriendRequest(UserProfileDto userProfile) => throw new NotSupportedException();
+    public Task FriendRequest(UserProfileDto userProfile) => Record("friend-request", userProfile);
+    public Task FriendRequestRevoked(long senderId) => Record("friend-request-revoked", senderId);
+    public Task FriendAdded(FriendDto friend) => Record("friend-added", friend);
     public Task JoinGuild(GuildDto guild) => throw new NotSupportedException();
     public Task LeaveGuild(long guildId) => throw new NotSupportedException();
     public Task AddedChannel(GuildChannelDto channel) => throw new NotSupportedException();

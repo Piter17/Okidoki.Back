@@ -36,6 +36,7 @@ public class FriendsController(ICommandMediator commands, IQueryMediator queries
         CancellationToken cancellationToken)
         => ToResult(await commands.SendAsync(new SendFriendRequestByUsernameCommand(username), cancellationToken));
 
+    /// <summary>Revokes a pending request and notifies its recipient.</summary>
     [HttpPut("revokeRequest")]
     public async Task<Results<NoContent, NotFound>> RevokeRequest(
         [FromQuery] SnowflakeId targetId,
@@ -43,6 +44,7 @@ public class FriendsController(ICommandMediator commands, IQueryMediator queries
         => await commands.SendAsync(new RevokeFriendRequestCommand(targetId), cancellationToken)
             ? TypedResults.NoContent() : TypedResults.NotFound();
 
+    /// <summary>Accepts a pending request and notifies both users about the new friendship.</summary>
     [HttpPut("acceptRequest")]
     public async Task<Results<NoContent, NotFound>> AcceptRequest(
         [FromQuery] SnowflakeId senderId,

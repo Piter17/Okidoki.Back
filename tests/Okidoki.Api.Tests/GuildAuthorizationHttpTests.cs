@@ -1,5 +1,5 @@
+using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http.Json;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -19,6 +19,8 @@ using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Services;
 using Okidoki.Domain.Authorization;
+using Okidoki.Domain.Entities;
+using Okidoki.Client.Model;
 
 namespace Okidoki.Api.Tests;
 
@@ -28,11 +30,15 @@ public sealed class GuildAuthorizationHttpTests
     public async Task DeniedGuildRequestsReturnNotFoundButAuthorizationErrorsRemainServerErrors()
     {
         var source = new AuthorizationSource();
+        var audit = new InMemoryAuditLogWriter();
         var repository = DispatchProxy.Create<IGuildRepository, GuildCommandPipelineTests.GuildRepositoryProxy>();
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Production");
-            builder.UseSetting("ConnectionStrings:AppDb", "Server=localhost;Database=Test;User Id=unused;Password=unused;TrustServerCertificate=True");
+            builder.UseSetting(
+                "ConnectionStrings:AppDb",
+                "Server=not-used;Database=NoDatabaseTest;User Id=unused;Password=unused;TrustServerCertificate=True"
+            );
             builder.UseSetting("ConnectionStrings:BlobStorage", "UseDevelopmentStorage=true");
             builder.UseSetting((ImageStorageOptions x) => x.Provider, ImageStorageProvider.Azure);
             builder.ConfigureServices(services =>
@@ -42,6 +48,8 @@ public sealed class GuildAuthorizationHttpTests
                 services.AddSingleton(repository);
                 services.RemoveAll<IGuildAuthorizationService>();
                 services.AddSingleton<IGuildAuthorizationService>(new GuildAuthorizationService(source, source));
+                services.RemoveAll<IAuditLogWriter>();
+                services.AddSingleton<IAuditLogWriter>(audit);
                 services.AddAuthentication(options =>
                 {
                     options.DefaultAuthenticateScheme = "test";
@@ -54,33 +62,69 @@ public sealed class GuildAuthorizationHttpTests
                 });
             });
         });
-        using var client = factory.CreateClient();
         var token = TestContext.Current.CancellationToken;
+        using var api = ApiClientSession.Create(factory);
 
         source.Data = new GuildAuthorizationData(1, false, GuildPermissions.None);
-        using var denied = await client.GetAsync("/api/guilds/5", token);
+        var denied = await api.Guilds.GetGuildByIdAsync(5, token);
         denied.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await denied.Content.ReadAsStringAsync(token)).Should().BeEmpty();
+        denied.RawContent.Should().BeEmpty();
 
         source.Data = new GuildAuthorizationData(1, true, GuildPermissions.ReadContent);
-        using var allowed = await client.GetAsync("/api/guilds/5", token);
+        var allowed = await api.Guilds.GetGuildByIdAsync(5, token);
         allowed.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        using var deniedUpdate = await client.PatchAsJsonAsync("/api/guilds/5/name", new { name = "Updated" }, token);
+        var deniedUpdate = await api.Guilds.UpdateNameAsync(
+            5,
+            new UpdateGuildNameRequest("Updated"),
+            token
+        );
         deniedUpdate.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         source.Data = new GuildAuthorizationData(1, true, GuildPermissions.ManageProfile);
-        using var allowedUpdate = await client.PatchAsJsonAsync("/api/guilds/5/name", new { name = "Updated" }, token);
+        var allowedUpdate = await api.Guilds.UpdateNameAsync(
+            5,
+            new UpdateGuildNameRequest("Updated"),
+            token
+        );
         allowedUpdate.StatusCode.Should().Be(HttpStatusCode.OK);
+        audit.Entries.Where(x => x.Action == "guild.profile.rename").Select(x => x.Outcome)
+            .Should().Equal(AuditLogOutcome.Denied, AuditLogOutcome.Succeeded);
 
-        using var anonymousRequest = new HttpRequestMessage(HttpMethod.Get, "/api/guilds/5");
-        anonymousRequest.Headers.Add("X-Test-Anonymous", "true");
-        using var anonymous = await client.SendAsync(anonymousRequest, token);
+        using var anonymousApi = ApiClientSession.Create(
+            factory,
+            configureHttpClient: builder =>
+                builder.AddHttpMessageHandler(() => new AddTestHeaderHandler())
+        );
+        var anonymous = await anonymousApi.Guilds.GetGuildByIdAsync(5, token);
         anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         source.Fail = true;
-        using var failed = await client.GetAsync("/api/guilds/5", token);
+        var failed = await api.Guilds.GetGuildByIdAsync(5, token);
         failed.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    private sealed class AddTestHeaderHandler : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            request.Headers.Add("X-Test-Anonymous", "true");
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class InMemoryAuditLogWriter : IAuditLogWriter
+    {
+        public ConcurrentQueue<AuditLogEntry> Entries { get; } = new();
+
+        public Task AppendAsync(AuditLogEntry entry, CancellationToken cancellationToken = default)
+        {
+            Entries.Enqueue(entry);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class AuthorizationSource : IGuildAuthorizationDataSource

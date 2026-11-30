@@ -4,82 +4,72 @@ using Okidoki.App.Infrastructure.Commands.Guild;
 using Okidoki.App.Infrastructure.Guards;
 using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Mapping;
-using Okidoki.App.Exceptions;
 
 namespace Okidoki.App.Handlers.Commands.Guild;
 
 public sealed class GuildRoleHandler(
-    IGuildRepository guildRepository,
-    IOnlineCache onlineCache,
-    IIdGenerator<long> idGenerator,
-    IExecutionContext executionContext,
-    IUserContext userContext)
-    : ICommandHandler<CreateGuildRoleCommand, GuildRoleDto>,
-      ICommandHandler<RemoveGuildRoleCommand, bool>,
-      ICommandHandler<AssignGuildRoleCommand, bool>,
-      ICommandHandler<UnassignGuildRoleCommand, bool>,
+    IGuildRoleRepository roles, IGuildRepository guilds, IGuildMutationTransaction transaction,
+    IOnlineCache cache, IIdGenerator<long> ids, IExecutionContext execution)
+    : ICommandHandler<CreateGuildRoleCommand, GuildRoleDto>, ICommandHandler<RemoveGuildRoleCommand, bool>,
+      ICommandHandler<AssignGuildRoleCommand, bool>, ICommandHandler<UnassignGuildRoleCommand, bool>,
       ICommandHandler<MoveGuildRoleCommand, bool>
 {
-    public async Task<GuildRoleDto> HandleAsync(CreateGuildRoleCommand command, CancellationToken cancellationToken = default)
+    public async Task<GuildRoleDto> HandleAsync(CreateGuildRoleCommand command, CancellationToken ct = default)
     {
         var role = new GuildRole
         {
-            Id = idGenerator.CreateId(),
-            GuildId = command.GuildId,
-            Name = command.Name,
-            Permissions = command.Permissions,
-            UsersMembership = [],
+            Id = ids.CreateId(), GuildId = command.GuildId, Name = command.Name,
+            Permissions = command.Permissions, Priority = 1, UsersMembership = [],
         };
-        if (!await guildRepository.AddRoleAsync(role, userContext.UserId, cancellationToken))
-            throw new GuildPermissionDeniedException(GuildPermissions.Administrator);
-        onlineCache.AddRole(role);
+        await roles.AddRoleAsync(role, ct);
+        await transaction.CommitAsync(ct);
+        cache.AddRole(role);
         return GuildMapper.ToDto(role);
     }
 
-    public async Task<bool> HandleAsync(RemoveGuildRoleCommand command, CancellationToken cancellationToken = default)
+    public async Task<bool> HandleAsync(RemoveGuildRoleCommand command, CancellationToken ct = default)
     {
-        var guildId = executionContext.Data.Get<ResolvedGuildRole>().GuildId;
-        if (guildId is null)
-            return false;
-
-        var result = await guildRepository.RemoveRoleAsync(guildId.Value, command.RoleId, userContext.UserId, cancellationToken);
-        if (result)
-            onlineCache.RemoveRole(guildId.Value, command.RoleId);
-        return result;
-    }
-
-    public async Task<bool> HandleAsync(AssignGuildRoleCommand command, CancellationToken cancellationToken = default)
-    {
-        var authorizedGuildId = executionContext.Data.Get<ResolvedGuildRole>().GuildId;
-        if (authorizedGuildId is null)
-            return false;
-
-        var guildId = await guildRepository.AssignRoleAsync(authorizedGuildId.Value, command.UserId, command.RoleId, userContext.UserId, cancellationToken);
-        if (guildId is null)
-            return false;
-        if (!onlineCache.AddUserToRole(guildId.Value, command.RoleId, command.UserId))
-            await onlineCache.InitGuildAsync(await guildRepository.GetCacheAsync(guildId.Value, cancellationToken));
+        var role = execution.Data.Get<GuildRole>();
+        await roles.RemoveRoleAsync(role, ct);
+        await transaction.CommitAsync(ct);
+        cache.RemoveRole(role.GuildId, role.Id);
         return true;
     }
 
-    public async Task<bool> HandleAsync(UnassignGuildRoleCommand command, CancellationToken cancellationToken = default)
-    {
-        var authorizedGuildId = executionContext.Data.Get<ResolvedGuildRole>().GuildId;
-        if (authorizedGuildId is null)
-            return false;
+    public Task<bool> HandleAsync(AssignGuildRoleCommand command, CancellationToken ct = default)
+        => ChangeAssignmentAsync(true, ct);
 
-        var guildId = await guildRepository.UnassignRoleAsync(authorizedGuildId.Value, command.UserId, command.RoleId, userContext.UserId, cancellationToken);
-        if (guildId is null)
-            return false;
-        if (!onlineCache.RemoveUserFromRole(guildId.Value, command.RoleId, command.UserId))
-            await onlineCache.InitGuildAsync(await guildRepository.GetCacheAsync(guildId.Value, cancellationToken));
+    public Task<bool> HandleAsync(UnassignGuildRoleCommand command, CancellationToken ct = default)
+        => ChangeAssignmentAsync(false, ct);
+
+    private async Task<bool> ChangeAssignmentAsync(bool assign, CancellationToken ct)
+    {
+        var (role, member) = execution.Data.Get<RoleAssignment>();
+        if (assign && !member.Roles.Contains(role))
+        {
+            member.Roles.Add(role);
+            await roles.SaveAssignmentAsync(role.GuildId, ct);
+        }
+        else if (!assign)
+        {
+            member.Roles.Remove(role);
+            await roles.SaveAssignmentAsync(role.GuildId, ct);
+        }
+        await transaction.CommitAsync(ct);
+        var updated = assign ? cache.AddUserToRole(role.GuildId, role.Id, member.UserId)
+            : cache.RemoveUserFromRole(role.GuildId, role.Id, member.UserId);
+        if (!updated)
+            await cache.InitGuildAsync(await guilds.GetCacheAsync(role.GuildId, ct));
         return true;
     }
 
-    public async Task<bool> HandleAsync(MoveGuildRoleCommand command, CancellationToken cancellationToken = default)
+    public async Task<bool> HandleAsync(MoveGuildRoleCommand command, CancellationToken ct = default)
     {
-        var guildId = executionContext.Data.Get<ResolvedGuildRole>().GuildId;
-        return guildId is not null && await guildRepository.MoveRoleAsync(
-            guildId.Value, command.RoleId, command.BelowRoleId, userContext.UserId, cancellationToken);
+        var order = execution.Data.Get<RoleOrder>().Roles;
+        for (var i = 0; i < order.Count; i++)
+            order[i].Priority = order.Count - i - 1;
+        await roles.SaveOrderAsync(ct);
+        await transaction.CommitAsync(ct);
+        return true;
     }
 }

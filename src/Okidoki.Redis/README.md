@@ -53,8 +53,10 @@ not imply that the message change was rolled back.
 it with the ID of an existing message; sending a new message is only a channel
 operation. `IGuildAdministrativeOperation` carries a guild ID and is checked
 by `GuildAdministrativeGuard`. `IGuildRoleOperation` carries a role ID and is
-checked by `GuildRoleGuard`. All three guards require a permission attribute.
-Role mutations are constrained to the guild resolved by the guard.
+checked by `GuildHierarchyGuard` for role mutations. The guard checks the current
+SQL hierarchy under the guild lock and passes the tracked role, member or role order
+to the command handler via `IExecutionContext.Data`. Kick and leave pass the
+tracked membership the same way. The handler commits before updating cache or notifying clients.
 
 [`GuildAuthorizationService`](../Okidoki.App/Services/GuildAuthorizationService.cs)
 applies the same rules for both data sources:
@@ -133,6 +135,11 @@ reads use Redis. It is initialized from SQL on startup and updated by the
 instance handling a change. Redis authorization snapshots do not synchronize
 channel mappings between API instances; multi-instance behavior must be
 addressed separately.
+
+On channel deletion the guard loads the channel by both guild ID and channel ID.
+The handler uses that tracked entity from `IExecutionContext.Data`; it does not
+reload the guild. Channel cache updates and channel/profile notifications run
+only after the unit of work saves the SQL changes.
 
 ## Redis snapshots and consistency
 

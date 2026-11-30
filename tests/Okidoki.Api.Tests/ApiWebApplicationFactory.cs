@@ -11,8 +11,9 @@ using Okidoki.Infrastructure.Data;
 
 namespace Okidoki.Api.Tests;
 
-
-public sealed class ApiWebApplicationFactory(SqlServerFixture sqlServer) : WebApplicationFactory<Program>, IAsyncLifetime
+public sealed class ApiWebApplicationFactory(SqlServerFixture sqlServer)
+    : WebApplicationFactory<Program>,
+        IAsyncLifetime
 {
     private string? connectionString;
 
@@ -23,25 +24,34 @@ public sealed class ApiWebApplicationFactory(SqlServerFixture sqlServer) : WebAp
         {
             services.RemoveAll<IHostedService>();
         });
-        builder.UseSetting("ConnectionStrings:AppDb", connectionString
-            ?? throw new InvalidOperationException("The test database has not been initialized."));
+        builder.UseSetting(
+            "ConnectionStrings:AppDb",
+            connectionString
+                ?? throw new InvalidOperationException(
+                    "The test database has not been initialized."
+                )
+        );
         builder.UseSetting("ConnectionStrings:BlobStorage", "UseDevelopmentStorage=true");
         builder.UseSetting((ImageStorageOptions x) => x.Provider, ImageStorageProvider.Azure);
         builder.UseSetting((AppOptions x) => x.JsonLongAsString, false);
+        builder.UseSetting((AppOptions x) => x.SnowflakeMode, SnowflakeMode.Long);
         builder.UseSetting((AppOptions x) => x.AnonymousRegisterPolicy, AnonymousRegister.Allow);
         builder.UseSetting((AppOptions x) => x.InstanceId, 42);
+        builder.UseSetting((AppOptions x) => x.SnowflakeMode, SnowflakeMode.Long);
     }
 
     public async ValueTask InitializeAsync()
     {
-        connectionString = new SqlConnectionStringBuilder(await sqlServer.GetConnectionStringAsync())
+        connectionString = new SqlConnectionStringBuilder(
+            await sqlServer.GetConnectionStringAsync()
+        )
         {
             InitialCatalog = $"OkidokiTest_{Guid.NewGuid():N}",
         }.ConnectionString;
         await using var scope = Services.CreateAsyncScope();
 
         var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await database.Database.MigrateAsync();
+        await database.Database.EnsureCreatedAsync();
     }
 
     public override async ValueTask DisposeAsync()

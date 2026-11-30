@@ -109,7 +109,7 @@ public sealed class GuildCommandPipelineTests
     }
 
     [Fact]
-    public async Task MessageGuardsRejectWrongAuthorOrChannelAndPreserveMissingMessageBehavior()
+    public async Task MessageGuardsRejectWrongAuthorOrChannelAndDenyMissingMessages()
     {
         await using var fixture = await PipelineFixture.CreateAsync();
         var token = TestContext.Current.CancellationToken;
@@ -132,8 +132,9 @@ public sealed class GuildCommandPipelineTests
 
         fixture.Chat.Message = null;
         await fixture.Mediator.Invoking(x => x.SendAsync(new EditMessageCommand(10, 42, "x"), token))
-            .Should().ThrowAsync<InvalidOperationException>().WithMessage("Message 42 not found.");
-        await fixture.Mediator.SendAsync(new DeleteMessageCommand(10, 42), token);
+            .Should().ThrowAsync<LiteBusMessageDeniedException>();
+        await fixture.Mediator.Invoking(x => x.SendAsync(new DeleteMessageCommand(10, 42), token))
+            .Should().ThrowAsync<LiteBusMessageDeniedException>();
         fixture.Chat.Deleted.Should().BeNull();
         fixture.Notifier.Calls.Should().BeEmpty();
     }
@@ -239,7 +240,8 @@ public sealed class GuildCommandPipelineTests
         fixture.Guild.LastRoleWriteGuildId.Should().Be(5);
 
         fixture.Guild.RoleGuildId = null;
-        (await fixture.Mediator.SendAsync(new RemoveGuildRoleCommand(999), token)).Should().BeFalse();
+        await fixture.Mediator.Invoking(x => x.SendAsync(new RemoveGuildRoleCommand(999), token))
+            .Should().ThrowAsync<LiteBusMessageDeniedException>();
         fixture.Guild.RoleWrites.Should().Be(1);
     }
 
@@ -251,14 +253,18 @@ public sealed class GuildCommandPipelineTests
         fixture.Authorization.Data = new GuildAuthorizationData(1, true, GuildPermissions.Administrator);
 
         var channel = await fixture.Mediator.SendAsync(new CreateGuildChannelCommand(5, null, "new", ChannelType.Text), token);
-        channel.GuildId.Should().Be(5);
+        channel.GuildId.Value.Should().Be(5);
         fixture.Guild.ChannelWrites.Should().Be(1);
         fixture.Notifier.Calls.Should().Contain("AddChannelAsync");
-        (await fixture.Mediator.SendAsync(new KickGuildUserCommand(5, 1), token)).Should().BeFalse();
+        await fixture.Mediator.Invoking(x => x.SendAsync(new KickGuildUserCommand(5, 1), token))
+            .Should().ThrowAsync<LiteBusMessageDeniedException>();
         fixture.Guild.MembershipWrites.Should().Be(0);
         (await fixture.Mediator.SendAsync(new KickGuildUserCommand(5, 3), token)).Should().BeTrue();
         fixture.Guild.MembershipWrites.Should().Be(1);
         fixture.Notifier.Calls.Should().Contain("LeaveGuildAsync");
+        await fixture.Mediator.Invoking(x => x.SendAsync(new RemoveGuildChannelCommand(6, channel.Id), token))
+            .Should().ThrowAsync<LiteBusMessageDeniedException>();
+        fixture.Notifier.Calls.Should().NotContain("RemoveChannelAsync");
         (await fixture.Mediator.SendAsync(new RemoveGuildChannelCommand(5, channel.Id), token)).Should().BeTrue();
         fixture.Guild.ChannelWrites.Should().Be(2);
         fixture.Notifier.Calls.Should().Contain("RemoveChannelAsync");
@@ -297,7 +303,7 @@ public sealed class GuildCommandPipelineTests
         await using var fixture = await PipelineFixture.CreateAsync();
         var token = TestContext.Current.CancellationToken;
         var created = await fixture.Mediator.SendAsync(new CreateGuildCommand("New guild", null, null, null), token);
-        created.OwnerId.Should().Be(2);
+        created.OwnerId.Value.Should().Be(2);
         created.Name.Should().Be("New guild");
         fixture.Notifier.Calls.Should().Contain("JoinGuildAsync");
         fixture.Guild.GuildWrites.Should().Be(1);
@@ -310,7 +316,7 @@ public sealed class GuildCommandPipelineTests
         fixture.Authorization.Data = new GuildAuthorizationData(1, true, GuildPermissions.CreateInvitation);
         var invitation = await fixture.Mediator.SendAsync(new CreateGuildInvitationCommand(5, null, 1), token);
         invitation.Code.Should().Be("invite");
-        invitation.CreatedBy.Id.Should().Be(2);
+        invitation.CreatedBy.Id.Value.Should().Be(2);
         fixture.Guild.InvitationWrites.Should().Be(1);
 
         (await fixture.QueryMediator.QueryAsync(new GetGuildInvitationQuery("missing"), token)).Should().BeNull();
@@ -348,7 +354,7 @@ public sealed class GuildCommandPipelineTests
         public static async Task<PipelineFixture> CreateAsync()
         {
             var chat = new ChatRepository();
-            var guildRepository = DispatchProxy.Create<IGuildRepository, GuildRepositoryProxy>();
+            var guildRepository = DispatchProxy.Create<IPipelineGuildRepositories, GuildRepositoryProxy>();
             var guild = (GuildRepositoryProxy)guildRepository;
             var realTimeNotifier = DispatchProxy.Create<IRealTimeNotifier, NotifierProxy>();
             var notifier = (NotifierProxy)realTimeNotifier;
@@ -369,7 +375,10 @@ public sealed class GuildCommandPipelineTests
             services.AddSingleton<IOnlineCache>(cache);
             services.AddSingleton<IUserPresence, InMemoryUserPresence>();
             services.AddSingleton<IChatRepository>(chat);
-            services.AddSingleton(guildRepository);
+            services.AddSingleton<IGuildRepository>(guildRepository);
+            services.AddSingleton<IGuildRoleRepository>(guildRepository);
+            services.AddSingleton<IGuildInvitationRepository>(guildRepository);
+            services.AddSingleton<IGuildMutationTransaction>(new InMemoryGuildTransaction());
             services.AddSingleton(realTimeNotifier);
             services.AddSingleton(invitationService);
             services.AddSingleton(DispatchProxy.Create<IUserRepository, UserRepositoryProxy>());
@@ -381,7 +390,7 @@ public sealed class GuildCommandPipelineTests
             {
                 var assembly = typeof(EditMessageCommand).Assembly;
                 liteBus.AddMessaging(c => c.RegisterFromAssembly(assembly));
-                liteBus.AddCommands(c => c.RegisterFromAssembly(assembly));
+                liteBus.AddCommands(c => c.RegisterFromAssembly(assembly).UseUnitOfWork<PipelineUnitOfWork>());
                 liteBus.AddQueries(c => c.RegisterFromAssembly(assembly));
             });
             return new PipelineFixture(services.BuildServiceProvider(), chat, guild, notifier, storage, authorization, invitation);
@@ -448,6 +457,26 @@ public sealed class GuildCommandPipelineTests
         public Task AddAsync(ChatMessage message, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
+    private sealed class InMemoryGuildTransaction : IGuildMutationTransaction
+    {
+        public Task<bool> PrepareAsync(long guildId, Func<CancellationToken, Task<bool>> prepare,
+            CancellationToken cancellationToken) => prepare(cancellationToken);
+        public Task CommitAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<TResult> ExecuteAsync<TResult>(long guildId, Func<CancellationToken, Task<TResult>> mutation,
+            CancellationToken cancellationToken) => mutation(cancellationToken);
+    }
+
+    private sealed class PipelineUnitOfWork(IGuildRepository repository) : IUnitOfWork
+    {
+        public Task CommitAsync(CancellationToken cancellationToken = default)
+        {
+            ((GuildRepositoryProxy)repository).CommitProfile();
+            return Task.CompletedTask;
+        }
+    }
+
+    public interface IPipelineGuildRepositories : IGuildRepository, IGuildInvitationRepository, IGuildRoleRepository { }
+
     public class GuildRepositoryProxy : DispatchProxy
     {
         public int ProfileReads { get; private set; }
@@ -461,6 +490,17 @@ public sealed class GuildCommandPipelineTests
         public long? RoleGuildId { get; set; } = 5;
         public bool FailProfileWrite { get; set; }
         private readonly GuildProfile profile = new() { Id = 5, Name = "Original" };
+        private (string Name, string? Image) savedProfile = ("Original", null);
+
+        public void CommitProfile()
+        {
+            if (savedProfile == (profile.Name, profile.Image))
+                return;
+            if (FailProfileWrite)
+                throw new InvalidOperationException("Profile save failed.");
+            savedProfile = (profile.Name, profile.Image);
+            Writes++;
+        }
         private readonly Guild guild = new()
         {
             Id = 5,
@@ -479,40 +519,45 @@ public sealed class GuildCommandPipelineTests
                 case nameof(IGuildRepository.GetProfileAsync):
                     ProfileReads++;
                     return Task.FromResult<GuildProfile?>(profile);
-                case nameof(IGuildRepository.UpdateProfileAsync):
-                    if (FailProfileWrite)
-                        throw new InvalidOperationException("Profile save failed.");
-                    Writes++;
+                case nameof(IGuildRoleRepository.GetRoleGuildIdAsync):
+                    return Task.FromResult(RoleGuildId);
+                case nameof(IGuildRoleRepository.SaveAssignmentAsync):
+                    RoleWrites++;
+                    LastRoleWriteGuildId = (long)(args?[0] ?? throw new InvalidOperationException("Missing guild ID."));
                     return Task.CompletedTask;
-                case nameof(IGuildRepository.GetRoleGuildIdAsync):
-                    return Task.FromResult(RoleGuildId);
-                case nameof(IGuildRepository.AssignRoleAsync):
-                    RoleWrites++;
-                    LastRoleWriteGuildId = (long)(args?[0] ?? throw new InvalidOperationException("Missing guild ID."));
-                    return Task.FromResult(RoleGuildId);
-                case nameof(IGuildRepository.RemoveRoleAsync):
-                    RoleWrites++;
-                    LastRoleWriteGuildId = (long)(args?[0] ?? throw new InvalidOperationException("Missing guild ID."));
-                    return Task.FromResult(true);
                 case nameof(IGuildRepository.GetByIdAsync):
                     return Task.FromResult<Guild?>(guild);
+                case nameof(IGuildRoleRepository.LoadHierarchyAsync):
+                    var moderator = new GuildRole { Id = 21, GuildId = 5, Priority = 2, Permissions = GuildPermissions.Administrator };
+                    var assignable = new GuildRole { Id = 20, GuildId = 5, Priority = 1 };
+                    var actor = new GuildMembership { GuildId = 5, UserId = 2, Roles = [moderator] };
+                    var target = new GuildMembership { GuildId = 5, UserId = 3, Roles = [] };
+                    var owner = new GuildMembership { UserId = guild.OwnerId, Roles = [] };
+                    return Task.FromResult<GuildHierarchyState?>(new(
+                        guild.OwnerId, [moderator, assignable, new GuildRole { IsEveryone = true }], [owner, actor, target]));
                 case nameof(IGuildRepository.GetForUserAsync):
                     return Task.FromResult(new List<GuildProfile> { profile });
                 case nameof(IGuildRepository.GetUserListAsync):
                     return Task.FromResult<IReadOnlyList<User>>([new User { Id = 2, Username = "member" }]);
                 case nameof(IGuildRepository.AddChannelAsync):
                     ChannelWrites++;
+                    guild.Channels.Add((GuildChannel)args![0]!);
                     return Task.CompletedTask;
-                case nameof(IGuildRepository.RemoveChannelAsync):
+                case nameof(IGuildRepository.GetChannelAsync):
+                    return Task.FromResult(guild.Channels.SingleOrDefault(x =>
+                        x.GuildId == (long)args![0]! && x.Id == (long)args[1]!));
+                case nameof(IGuildRepository.RemoveChannel):
+                    if (!guild.Channels.Remove((GuildChannel)args![0]!))
+                        throw new InvalidOperationException("Expected the channel loaded by the guard.");
                     ChannelWrites++;
-                    return Task.FromResult(true);
-                case nameof(IGuildRepository.RemoveMembershipAsync):
+                    return null;
+                case nameof(IGuildRepository.RemoveMembership):
                     MembershipWrites++;
-                    return Task.FromResult(true);
+                    return null;
                 case nameof(IGuildRepository.AddAsync):
                     GuildWrites++;
                     return Task.CompletedTask;
-                case nameof(IGuildRepository.AddInvitationAsync):
+                case nameof(IGuildInvitationRepository.AddInvitationAsync):
                     InvitationWrites++;
                     return Task.CompletedTask;
                 default:

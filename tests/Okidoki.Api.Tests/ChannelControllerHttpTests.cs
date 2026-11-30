@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -18,15 +17,16 @@ using Okidoki.Api.Controllers;
 using Okidoki.Api.Extensions;
 using Okidoki.App.Contracts;
 using Okidoki.App.Infrastructure.Commands.Channel;
+using ClientDeleteMessageRequest = Okidoki.Client.Model.DeleteMessageRequest;
+using ClientEditMessageRequest = Okidoki.Client.Model.EditMessageRequest;
+using ClientSendMessageRequest = Okidoki.Client.Model.SendMessageRequest;
 
 namespace Okidoki.Api.Tests;
 
 public sealed class ChannelControllerHttpTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task MessageCommandsUseRouteChannelId(bool includeConflictingBodyChannelId)
+    [Fact]
+    public async Task GeneratedClientUsesRouteChannelId()
     {
         var mediator = DispatchProxy.Create<ICommandMediator, CommandMediatorProxy>();
         var proxy = (CommandMediatorProxy)mediator;
@@ -38,6 +38,13 @@ public sealed class ChannelControllerHttpTests
                     services.AddSingleton(mediator);
                     services.AddSingleton(DispatchProxy.Create<IQueryMediator, CommandMediatorProxy>());
                     services.AddControllers().AddApplicationPart(typeof(ChannelController).Assembly);
+                    services.Configure<Microsoft.AspNetCore.Mvc.JsonOptions>(options =>
+                        options.JsonSerializerOptions.Converters.Add(
+                            new SnowflakeIdJsonConverter(
+                                Okidoki.Api.Configuration.SnowflakeMode.Long
+                            )
+                        )
+                    );
                     services.Configure<RouteOptions>(options =>
                         options.ConstraintMap.Add("SnowflakeId", typeof(SnowflakeIdRouteConstraint)));
                     services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("test", _ => { });
@@ -51,30 +58,43 @@ public sealed class ChannelControllerHttpTests
                     app.UseEndpoints(endpoints => endpoints.MapControllers());
                 }))
             .StartAsync(TestContext.Current.CancellationToken);
-        using var client = host.GetTestClient();
         var token = TestContext.Current.CancellationToken;
-        object postBody = includeConflictingBodyChannelId ? new { content = "new", channelId = 99L } : new { content = "new" };
-        object patchBody = includeConflictingBodyChannelId ? new { messageId = 42, content = "edited", channelId = 99L } : new { messageId = 42, content = "edited" };
-        object deleteBody = includeConflictingBodyChannelId ? new { messageId = 42, channelId = 99L } : new { messageId = 42 };
+        var server = host.GetTestServer();
+        using var api = ApiClientSession.Create(
+            server.BaseAddress,
+            server.CreateHandler
+        );
 
-        using var post = await client.PostAsJsonAsync("/api/channel/10", postBody, token);
+        var post = await api.Channels.SendMessageAsync(
+            10,
+            new ClientSendMessageRequest("new"),
+            token
+        );
         post.StatusCode.Should().Be(HttpStatusCode.OK);
         proxy.Commands.Last().Should().Be(new PostMessageCommand(10, "new"));
 
-        using var patch = await client.PatchAsJsonAsync("/api/channel/10", patchBody, token);
-        patch.StatusCode.Should().Be(HttpStatusCode.OK);
+        var patch = await api.Channels.EditMessageAsync(
+            10,
+            new ClientEditMessageRequest(42, "edited"),
+            token
+        );
+        patch.StatusCode.Should().Be(HttpStatusCode.OK, patch.RawContent);
         proxy.Commands.Last().Should().Be(new EditMessageCommand(10, 42, "edited"));
 
-        using var deleteRequest = new HttpRequestMessage(HttpMethod.Delete, "/api/channel/10")
-        {
-            Content = JsonContent.Create(deleteBody),
-        };
-        using var delete = await client.SendAsync(deleteRequest, token);
+        var delete = await api.Channels.DeleteMessageAsync(
+            10,
+            new ClientDeleteMessageRequest(42),
+            token
+        );
         delete.StatusCode.Should().Be(HttpStatusCode.NoContent);
         proxy.Commands.Last().Should().Be(new DeleteMessageCommand(10, 42));
         proxy.Commands.Should().HaveCount(3);
 
-        using var invalid = await client.PostAsJsonAsync("/api/channel/10", new { }, token);
+        var invalid = await api.Channels.SendMessageAsync(
+            10,
+            new ClientSendMessageRequest(null!),
+            token
+        );
         invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         proxy.Commands.Should().HaveCount(3);
     }

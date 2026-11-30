@@ -18,6 +18,7 @@ using Okidoki.Domain.Authorization;
 
 namespace Okidoki.Api.Tests;
 
+[Collection(SqlIntegrationCollection.Name)]
 public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory, ITestOutputHelper output)
     : BaseIntegrationTest(factory, output), IClassFixture<ApiWebApplicationFactory>
 {
@@ -29,13 +30,13 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
         var writer = await RegisterAsync("hub-send-writer");
         var reader = await RegisterAsync("hub-send-reader");
         var outsider = await RegisterAsync("hub-send-outsider");
-        var guild = await owner.CreateGuild("hub-send-guild");
-        var invitation = await owner.CreateGuildInvitation(guild.Id, 2);
-        await writer.JoinGuild(invitation.Code);
-        await reader.JoinGuild(invitation.Code);
+        var guild = await owner.Guilds.Create("hub-send-guild");
+        var invitation = await owner.Guilds.CreateInvitation(guild.Id, 2);
+        await writer.Guilds.Join(invitation.Code);
+        await reader.Guilds.Join(invitation.Code);
         await SetEveryonePermissionsAsync(guild.Id, GuildPermissions.ReadContent, token);
-        var sendRole = await owner.CreateRole(guild.Id, "hub-writer", GuildPermissions.SendMessages);
-        (await owner.AssignRoleStatus(sendRole.Id, writer.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+        var sendRole = await owner.Guilds.CreateRole(guild.Id, "hub-writer", GuildPermissions.SendMessages);
+        (await owner.Guilds.AssignRoleStatus(sendRole.Id, writer.UserId, token)).Should().Be(HttpStatusCode.NoContent);
         var channelId = guild.MainChannelId!.Value;
 
         var connections = new List<Observer>();
@@ -83,7 +84,7 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
                 connection.Drain().Should().BeEquivalentTo(expectedSignals);
             connections[3].Drain().Should().BeEmpty();
 
-            var saved = await owner.GetMessages(channelId, token);
+            var saved = await owner.Channels.GetMessages(channelId, token);
             saved.Select(message => message.Id).Should().BeEquivalentTo(messages.Select(message => message.Id));
         }
         finally
@@ -121,23 +122,23 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
             {
                 var members = memberIndexes.Select(i => users[i]).ToArray();
                 var owner = members[0];
-                var guild = await owner.CreateGuild($"signalr-chat-guild-{index}");
+                var guild = await owner.Guilds.Create($"signalr-chat-guild-{index}");
                 expected[memberIndexes[0]].Add(new("join", guild.Id));
-                var invitation = await owner.CreateGuildInvitation(guild.Id, 4);
+                var invitation = await owner.Guilds.CreateInvitation(guild.Id, 4);
                 for (var i = 1; i < members.Length; i++)
                 {
-                    await members[i].JoinGuild(invitation.Code);
+                    await members[i].Guilds.Join(invitation.Code);
                     expected[memberIndexes[i]].Add(new("join", guild.Id));
                 }
 
                 await SetEveryonePermissionsAsync(guild.Id, GuildPermissions.None, token);
-                var readRole = await owner.CreateRole(guild.Id, "read-only", GuildPermissions.ReadContent);
-                var sendRole = await owner.CreateRole(guild.Id, "send-only", GuildPermissions.SendMessages);
-                var writerRole = await owner.CreateRole(guild.Id, "writer", GuildPermissions.ReadContent | GuildPermissions.SendMessages);
-                (await owner.AssignRoleStatus(writerRole.Id, members[1].UserId, token)).Should().Be(HttpStatusCode.NoContent);
-                (await owner.AssignRoleStatus(writerRole.Id, members[4].UserId, token)).Should().Be(HttpStatusCode.NoContent);
-                (await owner.AssignRoleStatus(readRole.Id, members[2].UserId, token)).Should().Be(HttpStatusCode.NoContent);
-                (await owner.AssignRoleStatus(sendRole.Id, members[3].UserId, token)).Should().Be(HttpStatusCode.NoContent);
+                var readRole = await owner.Guilds.CreateRole(guild.Id, "read-only", GuildPermissions.ReadContent);
+                var sendRole = await owner.Guilds.CreateRole(guild.Id, "send-only", GuildPermissions.SendMessages);
+                var writerRole = await owner.Guilds.CreateRole(guild.Id, "writer", GuildPermissions.ReadContent | GuildPermissions.SendMessages);
+                (await owner.Guilds.AssignRoleStatus(writerRole.Id, members[1].UserId, token)).Should().Be(HttpStatusCode.NoContent);
+                (await owner.Guilds.AssignRoleStatus(writerRole.Id, members[4].UserId, token)).Should().Be(HttpStatusCode.NoContent);
+                (await owner.Guilds.AssignRoleStatus(readRole.Id, members[2].UserId, token)).Should().Be(HttpStatusCode.NoContent);
+                (await owner.Guilds.AssignRoleStatus(sendRole.Id, members[3].UserId, token)).Should().Be(HttpStatusCode.NoContent);
                 guilds.Add(new(guild.Id, guild.MainChannelId!.Value, memberIndexes, writerRole.Id, readRole.Id));
             }
             await AssertEventsAsync(connections, expected, token);
@@ -146,14 +147,14 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
             foreach (var guild in guilds)
             {
                 var name = $"updated-{guild.Id}";
-                (await users[guild.Members[2]].UpdateGuildNameStatus(guild.Id, "denied", token))
+                (await users[guild.Members[2]].Guilds.UpdateGuildNameStatus(guild.Id, "denied", token))
                     .Should().Be(HttpStatusCode.NotFound);
                 var outsider = Enumerable.Range(0, users.Length).First(i => !guild.Members.Contains(i));
-                (await users[outsider].UpdateGuildNameStatus(guild.Id, "denied", token))
+                (await users[outsider].Guilds.UpdateGuildNameStatus(guild.Id, "denied", token))
                     .Should().Be(HttpStatusCode.NotFound);
-                (await users[guild.Members[0]].UpdateGuildNameStatus(guild.Id, $"  {name}  ", token))
+                (await users[guild.Members[0]].Guilds.UpdateGuildNameStatus(guild.Id, $"  {name}  ", token))
                     .Should().Be(HttpStatusCode.OK);
-                (await users[guild.Members[0]].GetGuild(guild.Id)).Name.Should().Be(name);
+                (await users[guild.Members[0]].Guilds.Get(guild.Id)).Name.Should().Be(name);
                 AddExpected(expected, guild.Members, new("guild-profile", guild.Id, guild.ChannelId, Content: name));
             }
             await AssertEventsAsync(connections, expected, token);
@@ -166,11 +167,21 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
                 var handler = new UpdateGuildProfileHandler(
                     scope.ServiceProvider.GetRequiredService<IGuildRepository>(),
                     new TestImageStorage(),
-                    scope.ServiceProvider.GetRequiredService<IRealTimeNotifier>());
+                    scope.ServiceProvider.GetRequiredService<IRealTimeNotifier>(),
+                    scope.ServiceProvider.GetRequiredService<LiteBus.Messaging.Abstractions.IExecutionContext>());
                 using var image = new MemoryStream([1, 2, 3]);
                 var profile = await handler.HandleAsync(
                     new UpdateGuildImageCommand(imageGuild.Id, image, "image.png", "image/png"), token);
                 profile!.Image.Should().Be(imageUrl);
+                await scope.ServiceProvider.GetRequiredService<LiteBus.Messaging.Abstractions.IUnitOfWork>().CommitAsync(token);
+                await handler.HandleCompletionAsync(
+                    new LiteBus.Messaging.Abstractions.MessageCompletionContext
+                    {
+                        Message = new UpdateGuildImageCommand(imageGuild.Id, image, "image.png", "image/png"),
+                        Outcome = LiteBus.Messaging.Abstractions.MediationOutcome.Succeeded,
+                        MessageResult = profile,
+                    }.AsTyped<UpdateGuildImageCommand, Okidoki.App.Contracts.GuildProfileDto?>(),
+                    token);
             }
             await using (var scope = Factory.Services.CreateAsyncScope())
             {
@@ -178,7 +189,7 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
                     .GetProfileAsync(imageGuild.Id, token);
                 storedProfile!.Image.Should().Be(imageUrl);
             }
-            var returnedImage = new Uri((await users[imageGuild.Members[0]].GetGuild(imageGuild.Id)).Image!);
+            var returnedImage = new Uri((await users[imageGuild.Members[0]].Guilds.Get(imageGuild.Id)).Image!);
             returnedImage.AbsolutePath.Should().Be("/devstoreaccount1/guild/image.png");
             returnedImage.Query.Should().Contain("sig=");
             AddExpected(expected, imageGuild.Members,
@@ -190,9 +201,9 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
             foreach (var guild in guilds)
             {
                 var owner = users[guild.Members[0]];
-                var channel = await owner.CreateChannel(guild.Id, $"extra-{guild.Id}", token);
+                var channel = await owner.Guilds.CreateChannel(guild.Id, $"extra-{guild.Id}", token);
                 AddExpected(expected, guild.Members, new("channel-add", channel.Id, guild.Id, Content: channel.Name));
-                (await owner.RemoveChannel(guild.Id, channel.Id, token)).Should().Be(HttpStatusCode.NoContent);
+                (await owner.Guilds.RemoveChannel(guild.Id, channel.Id, token)).Should().Be(HttpStatusCode.NoContent);
                 AddExpected(expected, guild.Members, new("channel-remove", channel.Id, guild.Id));
             }
             await AssertEventsAsync(connections, expected, token);
@@ -205,10 +216,10 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
                 var sendOnly = users[guild.Members[3]];
                 var writerText = $"writer-{guild.Id}";
                 var sendOnlyText = $"send-only-{guild.Id}";
-                var (writerStatus, writerMessage) = await writer.SendMessage(guild.ChannelId, writerText, token);
+                var (writerStatus, writerMessage) = await writer.Channels.SendMessage(guild.ChannelId, writerText, token);
                 writerStatus.Should().Be(HttpStatusCode.OK);
                 writerMessage.Should().NotBeNull();
-                var (sendStatus, sendMessage) = await sendOnly.SendMessage(guild.ChannelId, sendOnlyText, token);
+                var (sendStatus, sendMessage) = await sendOnly.Channels.SendMessage(guild.ChannelId, sendOnlyText, token);
                 sendStatus.Should().Be(HttpStatusCode.OK);
                 sendMessage.Should().NotBeNull();
                 var readers = guild.Readers();
@@ -224,10 +235,10 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
                 var writer = users[guild.Members[1]];
                 var sendOnly = users[guild.Members[3]];
                 var reader = users[guild.Members[2]];
-                (await reader.EditMessage(guild.ChannelId, writerMessageId, token)).Should().Be(HttpStatusCode.NotFound);
-                (await writer.DeleteMessage(guild.ChannelId, sendOnlyMessageId, token)).Should().Be(HttpStatusCode.NotFound);
-                (await writer.EditMessage(guild.ChannelId, writerMessageId, token)).Should().Be(HttpStatusCode.OK);
-                (await sendOnly.DeleteMessage(guild.ChannelId, sendOnlyMessageId, token)).Should().Be(HttpStatusCode.NoContent);
+                (await reader.Channels.EditMessage(guild.ChannelId, writerMessageId, token)).Should().Be(HttpStatusCode.NotFound);
+                (await writer.Channels.DeleteMessage(guild.ChannelId, sendOnlyMessageId, token)).Should().Be(HttpStatusCode.NotFound);
+                (await writer.Channels.EditMessage(guild.ChannelId, writerMessageId, token)).Should().Be(HttpStatusCode.OK);
+                (await sendOnly.Channels.DeleteMessage(guild.ChannelId, sendOnlyMessageId, token)).Should().Be(HttpStatusCode.NoContent);
                 AddExpected(expected, guild.Readers(), new("edit", writerMessageId, guild.ChannelId, writer.UserId, "edited"));
                 AddExpected(expected, guild.Readers(), new("delete", sendOnlyMessageId));
 
@@ -247,11 +258,11 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
                 var owner = users[guild.Members[0]];
                 var writer = users[guild.Members[1]];
                 var reader = users[guild.Members[2]];
-                (await owner.UnassignRoleStatus(guild.WriterRoleId, writer.UserId, token)).Should().Be(HttpStatusCode.NoContent);
-                (await owner.UnassignRoleStatus(guild.ReadRoleId, reader.UserId, token)).Should().Be(HttpStatusCode.NoContent);
-                (await writer.SendMessage(guild.ChannelId, "denied", token)).Status.Should().Be(HttpStatusCode.NotFound);
+                (await owner.Guilds.UnassignRoleStatus(guild.WriterRoleId, writer.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+                (await owner.Guilds.UnassignRoleStatus(guild.ReadRoleId, reader.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+                (await writer.Channels.SendMessage(guild.ChannelId, "denied", token)).Status.Should().Be(HttpStatusCode.NotFound);
                 var text = $"revoked-{guild.Id}";
-                var (status, message) = await owner.SendMessage(guild.ChannelId, text, token);
+                var (status, message) = await owner.Channels.SendMessage(guild.ChannelId, text, token);
                 status.Should().Be(HttpStatusCode.OK);
                 message.Should().NotBeNull();
                 AddExpected(expected, [guild.Members[0], guild.Members[4]],
@@ -265,11 +276,11 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
                 var owner = users[guild.Members[0]];
                 var reader = users[guild.Members[2]];
                 var removed = users[guild.Members[4]];
-                (await owner.AssignRoleStatus(guild.ReadRoleId, reader.UserId, token)).Should().Be(HttpStatusCode.NoContent);
-                (await owner.KickUserStatus(guild.Id, removed.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+                (await owner.Guilds.AssignRoleStatus(guild.ReadRoleId, reader.UserId, token)).Should().Be(HttpStatusCode.NoContent);
+                (await owner.Guilds.KickUserStatus(guild.Id, removed.UserId, token)).Should().Be(HttpStatusCode.NoContent);
                 expected[guild.Members[4]].Add(new("leave", guild.Id));
                 var text = $"restored-{guild.Id}";
-                var (status, message) = await owner.SendMessage(guild.ChannelId, text, token);
+                var (status, message) = await owner.Channels.SendMessage(guild.ChannelId, text, token);
                 status.Should().Be(HttpStatusCode.OK);
                 message.Should().NotBeNull();
                 AddExpected(expected, [guild.Members[0], guild.Members[2]],
@@ -290,9 +301,9 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
         var token = TestContext.Current.CancellationToken;
         var owner = await RegisterAsync("signalr-multi-owner");
         var reader = await RegisterAsync("signalr-multi-reader");
-        var guild = await owner.CreateGuild("signalr-multi-guild");
-        var invitation = await owner.CreateGuildInvitation(guild.Id, 1);
-        await reader.JoinGuild(invitation.Code);
+        var guild = await owner.Guilds.Create("signalr-multi-guild");
+        var invitation = await owner.Guilds.CreateInvitation(guild.Id, 1);
+        await reader.Guilds.Join(invitation.Code);
         var channelId = guild.Channels!.First().Id;
         var connections = new List<Observer>();
         try
@@ -325,7 +336,7 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
             await AssertEventsAsync(connections, NewExpected(2), token);
             other.DrainPresence().Should().BeEmpty();
 
-            var (status, message) = await owner.SendMessage(channelId, "still online", token);
+            var (status, message) = await owner.Channels.SendMessage(channelId, "still online", token);
             status.Should().Be(HttpStatusCode.OK);
             message.Should().NotBeNull();
             expected = NewExpected(2);
@@ -352,11 +363,11 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
         var guildmate = await RegisterAsync("signalr-presence-guildmate");
         var friend = await RegisterAsync("signalr-presence-friend");
         var outsider = await RegisterAsync("signalr-presence-outsider");
-        var guild = await subject.CreateGuild("signalr-presence-guild");
-        var invitation = await subject.CreateGuildInvitation(guild.Id, 1);
-        await guildmate.JoinGuild(invitation.Code);
-        (await subject.FriendsApi.SendRequestByIdAsync(friend.UserId, token)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await friend.FriendsApi.AcceptRequestAsync(subject.UserId, token)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var guild = await subject.Guilds.Create("signalr-presence-guild");
+        var invitation = await subject.Guilds.CreateInvitation(guild.Id, 1);
+        await guildmate.Guilds.Join(invitation.Code);
+        (await subject.Friends.SendRequestByIdAsync(friend.UserId, token)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await friend.Friends.AcceptRequestAsync(subject.UserId, token)).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         var connections = new List<Observer>();
         try

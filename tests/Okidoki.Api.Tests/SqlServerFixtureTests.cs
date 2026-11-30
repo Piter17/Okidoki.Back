@@ -6,6 +6,7 @@ using Okidoki.Infrastructure.Data;
 
 namespace Okidoki.Api.Tests;
 
+[Collection(SqlIntegrationCollection.Name)]
 public sealed class SqlServerFixtureTests(SqlServerFixture sqlServer)
 {
     [Fact]

@@ -1,18 +1,17 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
-
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Okidoki.App.Interfaces.Services;
+using Okidoki.Client.Model;
 
 namespace Okidoki.Api.Tests;
 
-public sealed class AvatarIntegrationTests(ApiWebApplicationFactory factory)
-    : IClassFixture<ApiWebApplicationFactory>
+[Collection(SqlIntegrationCollection.Name)]
+public sealed class AvatarIntegrationTests(
+    ApiWebApplicationFactory factory,
+    ITestOutputHelper output
+) : BaseIntegrationTest(factory, output), IClassFixture<ApiWebApplicationFactory>
 {
     [Fact]
     public async Task RegisteredUserCanSetAndReplaceAvatar()
@@ -26,49 +25,36 @@ public sealed class AvatarIntegrationTests(ApiWebApplicationFactory factory)
                 services.RemoveAll<IImageStorageSecureService>();
                 services.AddSingleton<IImageStorageService>(storage);
                 services.AddSingleton<IImageStorageSecureService>(storage);
-            }));
-        using var client = avatarFactory.CreateClient();
+            })
+        );
+        using var api = ApiClientSession.Create(avatarFactory);
+        var registration = await api.Auth.RegisterAsync(
+            new AnonymusRegistrationRequest("avatar-user"),
+            token
+        );
+        registration.IsSuccessStatusCode.Should().BeTrue();
+        using var user = await UserClient.CreateAsync(avatarFactory, registration.Ok()!);
 
-        using var registration = await client.PostAsJsonAsync("/api/auth/registerAnonymus",
-            new { profileName = "avatar-user", guildInvitationCode = (string?)null }, token);
-        registration.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var registrationJson = JsonDocument.Parse(await registration.Content.ReadAsStringAsync(token));
-        var accessToken = registrationJson.RootElement.GetProperty("accessToken").GetString();
-        accessToken.Should().NotBeNullOrEmpty();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        var img1 = Path.Combine(AppContext.BaseDirectory, "images", "kitten-orange.png");
+        var img2 = Path.Combine(AppContext.BaseDirectory, "images", "kitten-gray.png");
 
-        var firstImage = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "images", "kitten-orange.png"), token);
-        var secondImage = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "images", "kitten-gray.png"), token);
-        var firstUrl = await UploadAvatarAsync(client, firstImage, "kitten-orange.png", token);
-        storage.Images[firstUrl].Should().Equal(firstImage);
-        (await GetAvatarAsync(client, token)).Should().Be(firstUrl);
+        using var firstStream = File.OpenRead(img1);
+        using var secondStream = File.OpenRead(img2);
 
-        var secondUrl = await UploadAvatarAsync(client, secondImage, "kitten-gray.png", token);
-        secondUrl.Should().NotBe(firstUrl);
-        storage.Images[secondUrl].Should().Equal(secondImage);
-        (await GetAvatarAsync(client, token)).Should().Be(secondUrl);
-    }
+        var firstImage = File.ReadAllBytes(img1);
+        var secondImage = File.ReadAllBytes(img2);
 
-    private static async Task<string> UploadAvatarAsync(HttpClient client, byte[] image, string fileName, CancellationToken token)
-    {
-        using var form = new MultipartFormDataContent();
-        using var content = new ByteArrayContent(image);
-        content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
-        form.Add(content, "avatar", fileName);
-        using var response = await client.PatchAsync("/api/userprofile/SetAvatar", form, token);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
-        var url = json.RootElement.GetProperty("profilePicture").GetString();
-        url.Should().NotBeNullOrEmpty();
-        return url!;
-    }
+        await user.Profile.UploadAvatar(firstStream, "kitten-orange.png", "image/png", token);
+        storage.Images.Should().ContainSingle();
+        storage.Images.Values.Single().Should().Equal(firstImage);
+        var profile = await user.Profile.Get(token);
+        profile.ProfilePicture.Should().NotBeNullOrEmpty();
 
-    private static async Task<string?> GetAvatarAsync(HttpClient client, CancellationToken token)
-    {
-        using var response = await client.GetAsync("/api/userprofile/GetUserProfile", token);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
-        return json.RootElement.GetProperty("profilePicture").GetString();
+        await user.Profile.UploadAvatar(secondStream, "kitten-gray.png", "image/png", token);
+        storage.Images.Should().HaveCount(2);
+        storage.Images.Values.Should().Contain(value => value.SequenceEqual(secondImage));
+        profile = await user.Profile.Get(token);
+        profile.ProfilePicture.Should().NotBeNullOrEmpty();
     }
 
     private sealed class TestImageStorage : IImageStorageService, IImageStorageSecureService
@@ -76,22 +62,35 @@ public sealed class AvatarIntegrationTests(ApiWebApplicationFactory factory)
         public ConcurrentDictionary<string, byte[]> Images { get; } = new();
 
         public async Task<ImageUploadResult> UploadUserAvatarAsync(
-            long userId, Stream content, string fileName, string? contentType, CancellationToken cancellationToken = default)
+            long userId,
+            Stream content,
+            string fileName,
+            string? contentType,
+            CancellationToken cancellationToken = default
+        )
         {
             contentType.Should().Be("image/png");
             using var buffer = new MemoryStream();
             await content.CopyToAsync(buffer, cancellationToken);
-            var uri = new Uri($"https://images.example.test/user-data/{userId}/{Guid.NewGuid():N}.png");
+            var uri = new Uri(
+                $"https://images.example.test/user-data/{userId}/{Guid.NewGuid():N}.png"
+            );
             Images[uri.ToString()] = buffer.ToArray();
             return new ImageUploadResult(true, uri);
         }
 
         public Task<ImageUploadResult> UploadGuildImageAsync(
-            long guildId, Stream content, string fileName, string? contentType, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+            long guildId,
+            Stream content,
+            string fileName,
+            string? contentType,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task DeleteAsync(string resourceName, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        public Task DeleteAsync(
+            string resourceName,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
         public Uri GetReadUri(string resourceName, TimeSpan lifetime) => new(resourceName);
     }

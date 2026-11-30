@@ -25,6 +25,17 @@ public interface IRealTimeNotifier
         User userProfile,
         CancellationToken cancellationToken = default);
 
+    Task FriendRequestRevokedAsync(
+        long targetUserId,
+        long senderId,
+        CancellationToken cancellationToken = default);
+
+    Task FriendAddedAsync(
+        long userId,
+        User friend,
+        DateTime createdAt,
+        CancellationToken cancellationToken = default);
+
     Task JoinGuildAsync(
         long userId,
         Guild guild,
