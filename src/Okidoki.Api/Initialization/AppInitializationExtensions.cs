@@ -44,6 +44,7 @@ public static class AppInitializationExtensions
     {
         services.BindConfig<IdentityOptions>("Identity");
         services.BindConfig<AppOptions>();
+        services.BindConfig<AuditOptions>();
         services.BindConfig<ImageStorageOptions>();
         services.BindConfig<GuildAuthorizationRedis>();
         services.BindConfig<SimulatedLatencyOptions>();
@@ -143,9 +144,8 @@ public static class AppInitializationExtensions
         services.AddScoped<IFriendPairTransaction, FriendPairTransaction>();
         services.AddScoped<IFriendRequestService, FriendRequestService>();
         services.AddScoped<IChatRepository, ChatRepository>();
-        services.AddScoped<SqlAuditLogStore>();
-        services.AddScoped<IAuditLogWriter>(sp => sp.GetRequiredService<SqlAuditLogStore>());
-        services.AddScoped<IAuditLogReader>(sp => sp.GetRequiredService<SqlAuditLogStore>());
+        services.AddSingleton<IAuditEnvironment, ConfiguredAuditEnvironment>();
+        services.AddScoped<IAuditLogWriter, SqlAuditLogWriter>();
         services.AddSingleton<GuildAuthorizationMetrics>();
         services.AddScoped<GuildAuthorizationOutboxMonitor>();
         services.AddHostedService<GuildAuthorizationOutboxMonitorWorker>();
@@ -260,4 +260,3 @@ public static class AppInitializationExtensions
         );
     }
 }
-

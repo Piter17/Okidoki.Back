@@ -30,6 +30,7 @@
     <ProjectReference Include="../../src/Okidoki.App/Okidoki.App.csproj" />
     <ProjectReference Include="../../src/Okidoki.Api/Okidoki.Api.csproj" />
     <ProjectReference Include="../../src/Okidoki.Infrastructure/Okidoki.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Okidoki.Audit.Publisher/Okidoki.Audit.Publisher.csproj" Aliases="auditpublisher" />
     <ProjectReference Include="../../openapi/Okidoki.Client/src/Okidoki.Client/Okidoki.Client.csproj" />
     <ProjectReference Include="../../src/Okidoki.Redis/Okidoki.Redis.csproj" />
   </ItemGroup>

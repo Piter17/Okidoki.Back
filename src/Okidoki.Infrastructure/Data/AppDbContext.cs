@@ -22,13 +22,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<ChatMessage> ChatMessages { get; set; } = default!;
     public DbSet<GuildInvitation> GuildInvitations { get; set; } = default!;
     public DbSet<GuildAuthorizationOutboxMessage> GuildAuthorizationOutbox { get; set; } = default!;
-    public DbSet<AuditLogEntry> AuditLog { get; set; } = default!;
+    public DbSet<AuditOutboxMessage> AuditOutbox { get; set; } = default!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
-        modelBuilder.ApplyConfiguration(new AuditLogEntryConfiguration());
+        modelBuilder.ApplyConfiguration(new AuditOutboxMessageConfiguration());
 
         modelBuilder.Entity<Identity>(b =>
         {
@@ -198,4 +198,3 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         });
     }
 }
-
