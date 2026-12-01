@@ -7,6 +7,7 @@
     <Project Path="src/Okidoki.App/Okidoki.App.csproj"/>
     <Project Path="src/Okidoki.Domain/Okidoki.Domain.csproj"/>
     <Project Path="src/Okidoki.Infrastructure/Okidoki.Infrastructure.csproj"/>
+    <Project Path="src/Okidoki.Kafka/Okidoki.Kafka.csproj"/>
     <Project Path="src/Okidoki.Redis/Okidoki.Redis.csproj"/>
   </Folder>
   <Folder Name="/tests/">

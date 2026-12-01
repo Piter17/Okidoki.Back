@@ -69,7 +69,7 @@ public class UserProfileService(
 
         profile.ProfilePicture = result.ResourceUri!.ToString();
         await userRepository.UpdateUserAsync(profile, cancellationToken);
-        _ = realTime.UserProfileChangedAsync(profile, cancellationToken);
+        await realTime.UserProfileChangedAsync(profile, cancellationToken);
 
         return profile;
     }

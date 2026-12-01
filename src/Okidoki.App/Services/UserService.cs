@@ -23,7 +23,7 @@ public class UserService(IUserRepository userRepository,
 
         user.Username = username.Trim();
         await userRepository.UpdateUserAsync(user, cancellationToken);
-        _ = realTime.UserProfileChangedAsync(user, cancellationToken);
+        await realTime.UserProfileChangedAsync(user, cancellationToken);
 
         return user;
     }

@@ -492,7 +492,7 @@ public sealed class AuthControllerTests(ApiWebApplicationFactory factory, ITestO
     }
 
     [Fact]
-    public async Task OnlineCacheReloadsAMissingRoleFromSql()
+    public async Task RoleAssignmentsUseCurrentSqlStateWithoutLocalCache()
     {
         var token = TestContext.Current.CancellationToken;
         var owner = await RegisterAsync("cache-owner");
@@ -515,22 +515,13 @@ public sealed class AuthControllerTests(ApiWebApplicationFactory factory, ITestO
             .Should()
             .Be(HttpStatusCode.NoContent);
 
-        cache.Dump().Guilds[guild.Id].Roles[role.Id].Users
-            .Should()
-            .BeEquivalentTo([member.UserId]);
-        cache.RemoveRole(guild.Id, role.Id);
-
         (await owner.Guilds.AssignRoleStatus(role.Id, member.UserId, token))
             .Should()
             .Be(HttpStatusCode.NoContent);
-        cache.Dump().Guilds[guild.Id].Roles[role.Id].Users
-            .Should()
-            .BeEquivalentTo([member.UserId]);
 
         (await owner.Guilds.UnassignRoleStatus(role.Id, member.UserId, token))
             .Should()
             .Be(HttpStatusCode.NoContent);
-        cache.Dump().Guilds[guild.Id].Roles[role.Id].Users.Should().BeEmpty();
 
         var channelId = guild.Channels!.First().Id;
         (await member.Channels.GetMessagesStatus(channelId, token))

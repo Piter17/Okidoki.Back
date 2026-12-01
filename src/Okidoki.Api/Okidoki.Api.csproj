@@ -30,6 +30,7 @@
     <ProjectReference Include="../Okidoki.App/Okidoki.App.csproj" />
     <ProjectReference Include="../Okidoki.Infrastructure/Okidoki.Infrastructure.csproj" />
     <ProjectReference Include="..\Okidoki.Redis\Okidoki.Redis.csproj" />
+    <ProjectReference Include="..\Okidoki.Kafka\Okidoki.Kafka.csproj" />
   </ItemGroup>
 
 </Project>

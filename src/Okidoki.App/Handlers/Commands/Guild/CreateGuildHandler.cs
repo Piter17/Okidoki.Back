@@ -15,7 +15,6 @@ public sealed class CreateGuildHandler(
     IUserRepository userRepository,
     IIdGenerator<long> idGenerator,
     IImageStorageService imageStorage,
-    IOnlineCache onlineCache,
     IRealTimeNotifier realTimeNotifier,
     IUserContext userContext,
     IExecutionContext execution,
@@ -131,14 +130,7 @@ public sealed class CreateGuildHandler(
             return;
         }
 
-        var guild = created.Guild;
-        await onlineCache.InitGuildAsync(new GuildCacheEntry(
-            guild.Id,
-            [.. guild.GuildUsers.Select(x => x.UserId)],
-            guild.Roles.ToDictionary(x => x.Id, x => new GuildRoleCacheEntry(x)),
-            [.. guild.Channels.Select(x => x.Id)]));
-        onlineCache.AddUserToGuild(guild.Id, created.OwnerId);
-        await realTimeNotifier.JoinGuildAsync(created.OwnerId, guild, cancellationToken);
+        await realTimeNotifier.JoinGuildAsync(created.OwnerId, created.Guild, cancellationToken);
     }
 
     private async Task DeleteUploadedImageAsync(long guildId, string imageResourceUri)

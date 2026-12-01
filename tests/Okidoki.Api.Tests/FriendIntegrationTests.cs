@@ -32,7 +32,9 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
         var sender = await RegisterAsync("friend-sender");
         var target = await RegisterAsync("friend-target");
         var outsider = await RegisterAsync("friend-outsider");
-        var username = cache.Dump().Users[target.UserId].UserName;
+        await using var setupScope = Factory.Services.CreateAsyncScope();
+        var username = (await setupScope.ServiceProvider.GetRequiredService<IUserRepository>()
+            .GetUserAsync(target.UserId, token))!.Username;
 
         (await sender.Friends.SendRequestByIdAsync(sender.UserId, token)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await sender.Friends.SendRequestByIdAsync(-1, token)).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -69,8 +71,9 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
         senderFriend.UserId.Should().Be(target.UserId);
         targetFriend.UserId.Should().Be(sender.UserId);
         senderFriend.CreatedAt.Should().Be(targetFriend.CreatedAt);
-        cache.GetAllKnownUsers(sender.UserId).Should().Contain(target.UserId);
-        cache.GetAllKnownUsers(target.UserId).Should().Contain(sender.UserId);
+        var recipients = setupScope.ServiceProvider.GetRequiredService<IRealTimeRecipientSource>();
+        (await recipients.GetKnownUserIdsAsync(sender.UserId, token)).Should().Contain(target.UserId);
+        (await recipients.GetKnownUserIdsAsync(target.UserId, token)).Should().Contain(sender.UserId);
         (await sender.Friends.GetSentRequestsAsyncAsync(token)).Ok().Should().BeEmpty();
         (await target.Friends.GetReceivedRequestsAsyncAsync(token)).Ok().Should().BeEmpty();
     }
@@ -90,10 +93,10 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
         (await second.Friends.GetFriendsAsync(token)).Ok()!.Select(x => x.UserId).Should().Equal(first.UserId);
         (await first.Friends.GetSentRequestsAsyncAsync(token)).Ok().Should().BeEmpty();
         (await second.Friends.GetSentRequestsAsyncAsync(token)).Ok().Should().BeEmpty();
-        cache.GetAllKnownUsers(first.UserId).Should().Contain(second.UserId);
-        cache.GetAllKnownUsers(second.UserId).Should().Contain(first.UserId);
-
         await using var scope = Factory.Services.CreateAsyncScope();
+        var recipients = scope.ServiceProvider.GetRequiredService<IRealTimeRecipientSource>();
+        (await recipients.GetKnownUserIdsAsync(first.UserId, token)).Should().Contain(second.UserId);
+        (await recipients.GetKnownUserIdsAsync(second.UserId, token)).Should().Contain(first.UserId);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         (await db.FriendRelations.CountAsync(
             x => x.UserAId == Math.Min(first.UserId, second.UserId) && x.UserBId == Math.Max(first.UserId, second.UserId), token))
@@ -114,7 +117,7 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
         var calls = (GuildCommandPipelineTests.NotifierProxy)notifier;
 
         var events = DispatchProxy.Create<IEventMediator, FriendEventMediatorProxy>();
-        ((FriendEventMediatorProxy)events).Handler = new FriendEventHandler(notifier, cache);
+        ((FriendEventMediatorProxy)events).Handler = new FriendEventHandler(notifier);
 
         async Task<FriendRequestSendResult> Send(long actorId, long targetId)
         {
@@ -150,7 +153,13 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
         var onlineStates = Channel.CreateUnbounded<(long UserId, Okidoki.App.Contracts.UserOnlineState State)>();
 
         await using var hub = new HubConnectionBuilder()
-            .AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+            .AddJsonProtocol(options =>
+            {
+                options.PayloadSerializerOptions.Converters.Add(
+                    new SnowflakeIdJsonConverter(SnowflakeMode.Long));
+                options.PayloadSerializerOptions.Converters.Add(
+                    new JsonStringEnumConverter());
+            })
             .WithUrl(new Uri(Factory.Server.BaseAddress, "/hubs/realtime"), options =>
             {
                 options.Transports = HttpTransportType.LongPolling;
@@ -168,7 +177,7 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
 
         (await sender.Friends.SendRequestByIdAsync(target.UserId, token)).StatusCode.Should().Be(HttpStatusCode.OK);
         var first = await notifications.Reader.ReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(10), token);
-        first.Id.Should().Be(sender.UserId);
+        first.Id.Value.Should().Be(sender.UserId);
 
         (await sender.Friends.SendRequestByIdAsync(target.UserId, token)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await target.Friends.DeclineRequestAsync(sender.UserId, token)).StatusCode.Should().Be(HttpStatusCode.NoContent);
@@ -190,7 +199,7 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
         (await marker.Friends.SendRequestByIdAsync(target.UserId, token)).StatusCode.Should().Be(HttpStatusCode.OK);
 
         var next = await notifications.Reader.ReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(10), token);
-        next.Id.Should().Be(marker.UserId);
+        next.Id.Value.Should().Be(marker.UserId);
         notifications.Reader.TryRead(out _).Should().BeFalse();
     }
 
@@ -261,8 +270,10 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
         var targetFriend = await targetFriends.Reader.ReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(10), token);
         senderFriend.UserId.Value.Should().Be(target.UserId);
         targetFriend.UserId.Value.Should().Be(sender.UserId);
-        senderFriend.UserName.Should().Be(cache.Dump().Users[target.UserId].UserName);
-        targetFriend.UserName.Should().Be(cache.Dump().Users[sender.UserId].UserName);
+        await using var profileScope = Factory.Services.CreateAsyncScope();
+        var userRepository = profileScope.ServiceProvider.GetRequiredService<IUserRepository>();
+        (await userRepository.GetUserAsync(target.UserId, token))!.Username.Should().Be(senderFriend.UserName);
+        (await userRepository.GetUserAsync(sender.UserId, token))!.Username.Should().Be(targetFriend.UserName);
         senderFriend.CreatedAt.Should().Be(targetFriend.CreatedAt);
         var persisted = (await sender.Friends.GetFriendsAsync(token)).Ok()!.Single();
         senderFriend.CreatedAt.Should().Be(persisted.CreatedAt);
@@ -286,7 +297,7 @@ public sealed class FriendIntegrationTests(ApiWebApplicationFactory factory, ITe
         var target = await RegisterAsync("friend-fail-target");
         var notifier = DispatchProxy.Create<IRealTimeNotifier, GuildCommandPipelineTests.NotifierProxy>();
         var events = DispatchProxy.Create<IEventMediator, FriendEventMediatorProxy>();
-        ((FriendEventMediatorProxy)events).Handler = new FriendEventHandler(notifier, cache);
+        ((FriendEventMediatorProxy)events).Handler = new FriendEventHandler(notifier);
 
         await using (var scope = Factory.Services.CreateAsyncScope())
         {

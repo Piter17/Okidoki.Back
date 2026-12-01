@@ -5,7 +5,6 @@ using Okidoki.Api.Extensions;
 using Okidoki.App.Contracts;
 using Okidoki.App.Exceptions;
 using Okidoki.App.Infrastructure.Commands.Channel;
-using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Interfaces.Services.RealTime;
 using Okidoki.Domain.Authorization;
@@ -14,8 +13,7 @@ namespace Okidoki.Api.Hubs;
 
 public class RealTimeHub(
     IUserPresence userPresence,
-    IUserRepository userRepository,
-    IOnlineCache onlineCache,
+    IRealTimeRecipientSource recipientSource,
     IRealTimeNotifier realTimeNotifier,
     IGuildAuthorizationService authorization,
     ICommandMediator commands) : Hub<IRealTimeClient>
@@ -38,12 +36,19 @@ public class RealTimeHub(
 
     public async Task Typing(long channelId)
     {
-        var guild = onlineCache.GetGuildByChannelId(channelId)
-            ?? throw new HubException("You do not have permission to send typing notifications to this channel.");
+        var guildId = await recipientSource.GetGuildIdForChannelAsync(
+            channelId,
+            Context.ConnectionAborted);
+        if (guildId is null)
+            throw new HubException("You do not have permission to send typing notifications to this channel.");
         var userId = Context.UserId;
         try
         {
-            await authorization.EnsurePermissionAsync(userId, guild.GuildId, GuildPermissions.SendMessages, Context.ConnectionAborted);
+            await authorization.EnsurePermissionAsync(
+                userId,
+                guildId.Value,
+                GuildPermissions.SendMessages,
+                Context.ConnectionAborted);
         }
         catch (GuildPermissionDeniedException)
         {
@@ -60,13 +65,10 @@ public class RealTimeHub(
     public override async Task OnConnectedAsync()
     {
         var userId = Context.UserId;
-        var wasOffline = userPresence.GetConnections(userId).Count == 0;
-        userPresence.Add(userId, Context.ConnectionId);
+        var becameOnline = await userPresence.AddConnectionAsync(
+            userId, Context.ConnectionId, Context.ConnectionAborted);
 
-        var user = await userRepository.GetCacheAsync(userId);
-        await onlineCache.InitUserAsync(user);
-
-        if (wasOffline)
+        if (becameOnline)
         {
             await realTimeNotifier.UserOnlineStateChangedAsync(userId, UserOnlineState.Online);
         }
@@ -76,10 +78,10 @@ public class RealTimeHub(
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        var wasOnline = userPresence.GetConnections(Context.UserId).Count > 0;
-        userPresence.Remove(Context.UserId, Context.ConnectionId);
+        var becameOffline = await userPresence.RemoveConnectionAsync(
+            Context.UserId, Context.ConnectionId);
 
-        if (wasOnline && userPresence.GetConnections(Context.UserId).Count == 0)
+        if (becameOffline)
         {
             await realTimeNotifier.UserOnlineStateChangedAsync(Context.UserId, UserOnlineState.Offline);
         }

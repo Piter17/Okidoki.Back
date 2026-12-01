@@ -3,7 +3,7 @@ using Okidoki.App.Interfaces.Services.RealTime;
 
 namespace Okidoki.App.Handlers.Events.Friend;
 
-public sealed class FriendEventHandler(IRealTimeNotifier notifier, IOnlineCache cache)
+public sealed class FriendEventHandler(IRealTimeNotifier notifier)
     : IEventHandler<FriendRequestCreatedEvent>,
       IEventHandler<FriendRequestRevokedEvent>,
       IEventHandler<FriendshipCreatedEvent>
@@ -17,7 +17,6 @@ public sealed class FriendEventHandler(IRealTimeNotifier notifier, IOnlineCache 
     public Task HandleAsync(FriendshipCreatedEvent message, CancellationToken cancellationToken = default)
     {
         var relation = message.Relation;
-        cache.AddFriends(relation.UserAId, relation.UserBId);
         return Task.WhenAll(
             notifier.FriendAddedAsync(relation.UserAId, relation.UserB, relation.CreatedAt, cancellationToken),
             notifier.FriendAddedAsync(relation.UserBId, relation.UserA, relation.CreatedAt, cancellationToken));

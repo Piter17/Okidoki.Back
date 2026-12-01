@@ -73,7 +73,6 @@ public sealed class FriendCommandPipelineTests
 
         fixture.Notifier.Calls.Skip(1).Should().BeEquivalentTo(
             [("FriendAddedAsync", 10L, 20L), ("FriendAddedAsync", 20L, 10L)]);
-        fixture.Cache.Friendships.Should().Equal(new FriendPair(10, 20));
         fixture.Repository.Requests.Should().OnlyContain(x => x.State == InvitationState.Accepted);
         (await fixture.Commands.SendAsync(new AcceptFriendRequestCommand(20), token)).Should().BeFalse();
         fixture.Notifier.Calls.Should().HaveCount(3);
@@ -101,7 +100,6 @@ public sealed class FriendCommandPipelineTests
         public Transaction Transaction { get; } = new();
         public UserRepositoryProxy Users { get; }
         public NotifierProxy Notifier { get; }
-        public CacheProxy Cache { get; }
         public ICommandMediator Commands => provider.GetRequiredService<ICommandMediator>();
 
         public Fixture()
@@ -110,8 +108,6 @@ public sealed class FriendCommandPipelineTests
             Users = (UserRepositoryProxy)users;
             var notifier = DispatchProxy.Create<IRealTimeNotifier, NotifierProxy>();
             Notifier = (NotifierProxy)notifier;
-            var cache = DispatchProxy.Create<IOnlineCache, CacheProxy>();
-            Cache = (CacheProxy)cache;
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton<IUserContext>(Actor);
@@ -119,7 +115,6 @@ public sealed class FriendCommandPipelineTests
             services.AddSingleton<IFriendPairTransaction>(Transaction);
             services.AddSingleton(users);
             services.AddSingleton(notifier);
-            services.AddSingleton(cache);
             services.AddScoped<IFriendRequestService, FriendRequestService>();
             services.AddLiteBus(bus =>
             {
@@ -212,15 +207,4 @@ public sealed class FriendCommandPipelineTests
         }
     }
 
-    public class CacheProxy : DispatchProxy
-    {
-        public List<FriendPair> Friendships { get; } = [];
-        protected override object? Invoke(MethodInfo? method, object?[]? args)
-        {
-            if (method?.Name != nameof(IOnlineCache.AddFriends))
-                throw new NotSupportedException(method?.Name);
-            Friendships.Add(new FriendPair((long)args![0]!, (long)args[1]!));
-            return null;
-        }
-    }
 }

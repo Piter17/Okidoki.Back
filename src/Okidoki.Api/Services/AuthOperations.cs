@@ -23,7 +23,6 @@ public sealed class AuthOperations(
         IEmailSender<Identity> _emailSender,
         IGuildInvitationService _guildService,
         IUserService _userService,
-        ICacheLoader _cacheLoader,
         LinkGenerator _linkGenerator,
         IOptions<AppOptions> _registerOptions,
         IOptions<IdentityOptions> _identityOptions,
@@ -94,7 +93,6 @@ public sealed class AuthOperations(
 
             await SendConfirmationEmailAsync(user, HttpContext, email);
 
-            await _cacheLoader.InitUserAsync(userId);
             return TypedResults.Created($"api/auth/users/{userId}", new RegisterResponse
             {
                 UserId = userId,
@@ -164,8 +162,6 @@ public sealed class AuthOperations(
 
             _signInManager.AuthenticationScheme = IdentityConstants.BearerScheme;
             await _signInManager.SignInAsync(user, isPersistent: false);
-
-            await _cacheLoader.InitUserAsync(userId);
 
             return TypedResults.Empty;
         }

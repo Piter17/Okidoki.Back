@@ -3,11 +3,16 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Okidoki.Api.Configuration;
 using Okidoki.Api.Extensions;
+using Okidoki.Api.Hubs;
+using Okidoki.App.Interfaces.Services.RealTime;
+using Okidoki.App.Interfaces.Services;
 using Okidoki.Infrastructure.Data;
+using Okidoki.Infrastructure.RealTime;
+using Okidoki.Kafka;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Okidoki.Api.Tests;
 
@@ -23,6 +28,15 @@ public sealed class ApiWebApplicationFactory(SqlServerFixture sqlServer)
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<IHostedService>();
+            services.RemoveAll<IUserPresence>();
+            services.AddSingleton<IUserPresence, InMemoryUserPresence>();
+            services.RemoveAll<IRealTimeEnvelopeProducer>();
+            services.AddSingleton<IRealTimeEnvelopeProducer, InProcessRealTimeEnvelopeProducer>();
+            services.RemoveAll<IRealTimeNotifier>();
+            services.AddScoped<IRealTimeNotifier>(sp => new KafkaRealTimeNotifier(
+                sp.GetRequiredService<IRealTimeEnvelopeProducer>(),
+                sp.GetRequiredService<IRealTimeRecipientSource>(),
+                sp.GetRequiredService<IGuildAuthorizationService>()));
         });
         builder.UseSetting(
             "ConnectionStrings:AppDb",
@@ -51,7 +65,7 @@ public sealed class ApiWebApplicationFactory(SqlServerFixture sqlServer)
         await using var scope = Services.CreateAsyncScope();
 
         var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await database.Database.EnsureCreatedAsync();
+        await database.Database.MigrateAsync();
     }
 
     public override async ValueTask DisposeAsync()

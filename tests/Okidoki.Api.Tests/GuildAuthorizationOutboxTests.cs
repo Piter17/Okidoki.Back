@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Okidoki.Api.Configuration;
 using Okidoki.Api.Extensions;
 using Okidoki.Api.Hubs;
+using Okidoki.App.Contracts;
 using Okidoki.Api.Initialization;
 using Okidoki.App.Exceptions;
 using Okidoki.App.Infrastructure.Base;
@@ -119,12 +120,6 @@ public sealed class GuildAuthorizationOutboxTests(
         (await db.GuildRoles.SingleAsync(x => x.Id == everyone.Id, token))
             .IsEveryone.Should()
             .BeTrue();
-        cache.Dump().Guilds[guild.Id].Roles[everyone.Id].Users.Should().BeEmpty();
-        (await repository.GetCacheAsync(guild.Id, token))
-            .Roles[everyone.Id]
-            .Users.Should()
-            .BeEmpty();
-
         await using var redis = new RedisBuilder("redis:7.4-alpine").Build();
         await redis.StartAsync(token);
         await using var connection = await ConnectionMultiplexer.ConnectAsync(
@@ -566,12 +561,19 @@ public sealed class GuildAuthorizationOutboxTests(
         var processor = services.GetRequiredService<GuildAuthorizationOutboxProcessor>();
         var authorization = services.GetRequiredService<IGuildAuthorizationService>();
         var context = new UserContext { UserId = member.UserId };
-        var guard = new GuildChannelGuard<MultiPermissionOperation>(context, cache, authorization);
+        var recipientSource = services.GetRequiredService<IRealTimeRecipientSource>();
+        var guard = new GuildChannelGuard<MultiPermissionOperation>(
+            context,
+            recipientSource,
+            authorization);
         var operation = new MultiPermissionOperation(guild.Channels!.First().Id);
-        var messageGuard = new GuildChannelGuard<PostMessageCommand>(context, cache, authorization);
+        var messageGuard = new GuildChannelGuard<PostMessageCommand>(
+            context,
+            recipientSource,
+            authorization);
         var message = new PostMessageCommand(operation.ChannelId, "hello");
-        var hub = new RecordingHubContext();
-        var notifier = new SignalRRealTimeNotifier(hub, cache, authorization);
+        var producer = new RecordingRealTimeEnvelopeProducer();
+        var notifier = new KafkaRealTimeNotifier(producer, recipientSource, authorization);
         var chatMessage = new ChatMessage
         {
             Id = 42,
@@ -582,8 +584,7 @@ public sealed class GuildAuthorizationOutboxTests(
         var caller = new TestHubCallerContext(member.UserId, token);
         var typingHub = new RealTimeHub(
             services.GetRequiredService<IUserPresence>(),
-            services.GetRequiredService<IUserRepository>(),
-            cache,
+            recipientSource,
             notifier,
             authorization,
             services.GetRequiredService<LiteBus.Commands.Abstractions.ICommandMediator>()
@@ -608,7 +609,7 @@ public sealed class GuildAuthorizationOutboxTests(
             .Should()
             .ThrowAsync<InvalidOperationException>()
             .WithMessage("*No Redis authorization snapshot exists*");
-        hub.EventCount.Should().Be(0);
+        producer.EventCount.Should().Be(0);
         await guard
             .Invoking(x => x.DecideAsync(operation, token))
             .Should()
@@ -630,11 +631,12 @@ public sealed class GuildAuthorizationOutboxTests(
         );
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeTrue();
         await notifier.AddMessageAsync(operation.ChannelId, chatMessage, token);
-        hub.LastUsers.Should().BeEquivalentTo([owner.UserId]);
+        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo([owner.UserId]);
         while (await processor.ProcessOneAsync(token)) { }
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeFalse();
         await notifier.AddMessageAsync(operation.ChannelId, chatMessage, token);
-        hub.LastUsers.Should().BeEquivalentTo([owner.UserId, member.UserId]);
+        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo(
+            [owner.UserId, member.UserId]);
         (await owner.Guilds.UnassignRoleStatus(adminRole.Id, member.UserId, token))
             .Should()
             .Be(HttpStatusCode.NoContent);
@@ -646,11 +648,12 @@ public sealed class GuildAuthorizationOutboxTests(
             .ThrowAsync<GuildPermissionDeniedException>();
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeFalse();
         await notifier.EditMessageAsync(operation.ChannelId, chatMessage, token);
-        hub.LastUsers.Should().BeEquivalentTo([owner.UserId, member.UserId]);
+        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo(
+            [owner.UserId, member.UserId]);
         while (await processor.ProcessOneAsync(token)) { }
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeTrue();
         await notifier.EditMessageAsync(operation.ChannelId, chatMessage, token);
-        hub.LastUsers.Should().BeEquivalentTo([owner.UserId]);
+        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo([owner.UserId]);
 
         (await owner.Guilds.AssignRoleStatus(kickRole.Id, member.UserId, token))
             .Should()
@@ -689,8 +692,8 @@ public sealed class GuildAuthorizationOutboxTests(
         while (await processor.ProcessOneAsync(token)) { }
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeFalse();
         await typingHub.Typing(operation.ChannelId);
-        hub.LastEvent.Should().Be("typing");
-        hub.LastUsers.Should().BeEquivalentTo([owner.UserId]);
+        producer.Last.EventType.Should().Be(RealTimeEventTypes.Typing);
+        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo([owner.UserId]);
         (await owner.Guilds.UnassignRoleStatus(sendRole.Id, member.UserId, token))
             .Should()
             .Be(HttpStatusCode.NoContent);
@@ -698,12 +701,12 @@ public sealed class GuildAuthorizationOutboxTests(
         await typingHub.Typing(operation.ChannelId);
         while (await processor.ProcessOneAsync(token)) { }
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeTrue();
-        var eventsBeforeDenial = hub.EventCount;
+        var eventsBeforeDenial = producer.EventCount;
         await typingHub
             .Invoking(x => x.Typing(operation.ChannelId))
             .Should()
             .ThrowAsync<Microsoft.AspNetCore.SignalR.HubException>();
-        hub.EventCount.Should().Be(eventsBeforeDenial);
+        producer.EventCount.Should().Be(eventsBeforeDenial);
 
         (await owner.Guilds.AssignRoleStatus(readRole.Id, member.UserId, token))
             .Should()

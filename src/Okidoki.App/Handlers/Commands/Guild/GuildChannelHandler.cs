@@ -10,7 +10,6 @@ namespace Okidoki.App.Handlers.Commands.Guild;
 [HandlerPriority(HandlerPriorities.UnitOfWork + 1)]
 public sealed class GuildChannelHandler(
     IGuildRepository guildRepository,
-    IOnlineCache onlineCache,
     IRealTimeNotifier realTimeNotifier,
     IIdGenerator<long> idGenerator,
     IExecutionContext execution)
@@ -51,7 +50,6 @@ public sealed class GuildChannelHandler(
             return Task.CompletedTask;
 
         var channel = execution.Data.Get<GuildChannel>();
-        onlineCache.AddChannel(channel.GuildId, channel.Id);
         return realTimeNotifier.AddChannelAsync(channel.GuildId, channel, cancellationToken);
     }
 
@@ -63,7 +61,6 @@ public sealed class GuildChannelHandler(
             return Task.CompletedTask;
 
         var channel = execution.Data.Get<GuildChannel>();
-        onlineCache.RemoveChannel(channel.GuildId, channel.Id);
         return realTimeNotifier.RemoveChannelAsync(channel.GuildId, channel.Id, cancellationToken);
     }
 }

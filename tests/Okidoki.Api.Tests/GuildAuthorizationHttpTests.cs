@@ -17,10 +17,12 @@ using Okidoki.Api.Extensions;
 using Okidoki.App.Configuration;
 using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services;
+using Okidoki.App.Interfaces.Services.RealTime;
 using Okidoki.App.Services;
 using Okidoki.Domain.Authorization;
 using Okidoki.Domain.Entities;
 using Okidoki.Client.Model;
+using Okidoki.Infrastructure.RealTime;
 
 namespace Okidoki.Api.Tests;
 
@@ -40,6 +42,7 @@ public sealed class GuildAuthorizationHttpTests
                 "Server=not-used;Database=NoDatabaseTest;User Id=unused;Password=unused;TrustServerCertificate=True"
             );
             builder.UseSetting("ConnectionStrings:BlobStorage", "UseDevelopmentStorage=true");
+            builder.UseSetting("AppConfig:RequireRealtimeServices", "false");
             builder.UseSetting((ImageStorageOptions x) => x.Provider, ImageStorageProvider.Azure);
             builder.ConfigureServices(services =>
             {
@@ -50,6 +53,12 @@ public sealed class GuildAuthorizationHttpTests
                 services.AddSingleton<IGuildAuthorizationService>(new GuildAuthorizationService(source, source));
                 services.RemoveAll<IAuditLogWriter>();
                 services.AddSingleton<IAuditLogWriter>(audit);
+                services.RemoveAll<IUserPresence>();
+                services.AddSingleton<IUserPresence, InMemoryUserPresence>();
+                services.RemoveAll<IRealTimeNotifier>();
+                services.AddSingleton(
+                    DispatchProxy.Create<IRealTimeNotifier,
+                        GuildCommandPipelineTests.NotifierProxy>());
                 services.AddAuthentication(options =>
                 {
                     options.DefaultAuthenticateScheme = "test";

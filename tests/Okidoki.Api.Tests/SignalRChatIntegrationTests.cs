@@ -7,7 +7,9 @@ using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Okidoki.Api.Configuration;
 using Okidoki.Api.Hubs;
+using Okidoki.Api.Json;
 using Okidoki.App.Contracts;
 using Okidoki.App.Handlers.Commands.Guild;
 using Okidoki.App.Infrastructure.Commands.Guild;
@@ -55,9 +57,9 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
             var writerSend = connections[1].Hub.InvokeAsync<ChatMessageDto>(
                 "SendMessage", channelId, "writer message", token);
             var messages = await Task.WhenAll(ownerSend, writerSend);
-            messages[0].SenderId.Should().Be(owner.UserId);
-            messages[1].SenderId.Should().Be(writer.UserId);
-            messages.Should().OnlyContain(message => message.GuildChannelId == channelId);
+            messages[0].SenderId.Value.Should().Be(owner.UserId);
+            messages[1].SenderId.Value.Should().Be(writer.UserId);
+            messages.Should().OnlyContain(message => message.GuildChannelId.Value == channelId);
 
             await connections[2].Hub.Invoking(hub => hub.InvokeAsync<ChatMessageDto>(
                     "SendMessage", channelId, "reader denied", token))
@@ -85,7 +87,8 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
             connections[3].Drain().Should().BeEmpty();
 
             var saved = await owner.Channels.GetMessages(channelId, token);
-            saved.Select(message => message.Id).Should().BeEquivalentTo(messages.Select(message => message.Id));
+            saved.Select(message => message.Id).Should().BeEquivalentTo(
+                messages.Select(message => message.Id.Value));
         }
         finally
         {
@@ -167,8 +170,7 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
                 var handler = new UpdateGuildProfileHandler(
                     scope.ServiceProvider.GetRequiredService<IGuildRepository>(),
                     new TestImageStorage(),
-                    scope.ServiceProvider.GetRequiredService<IRealTimeNotifier>(),
-                    scope.ServiceProvider.GetRequiredService<LiteBus.Messaging.Abstractions.IExecutionContext>());
+                    scope.ServiceProvider.GetRequiredService<IRealTimeNotifier>());
                 using var image = new MemoryStream([1, 2, 3]);
                 var profile = await handler.HandleAsync(
                     new UpdateGuildImageCommand(imageGuild.Id, image, "image.png", "image/png"), token);
@@ -326,13 +328,13 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
             AddExpected(expected, [0, 1, 2], new("typing", channelId, SenderId: owner.UserId));
             await AssertEventsAsync(connections, expected, token);
             var presence = Factory.Services.GetRequiredService<IUserPresence>();
-            presence.GetConnections(owner.UserId).Should().HaveCount(2);
+            (await presence.IsOnlineAsync(owner.UserId, token)).Should().BeTrue();
             first.DrainPresence().Should().BeEmpty();
             other.DrainPresence().Should().BeEmpty();
 
             await second.DisposeAsync();
             connections.Remove(second);
-            await WaitForConnectionCountAsync(presence, owner.UserId, 1, token);
+            (await presence.IsOnlineAsync(owner.UserId, token)).Should().BeTrue();
             await AssertEventsAsync(connections, NewExpected(2), token);
             other.DrainPresence().Should().BeEmpty();
 
@@ -346,7 +348,7 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
             await first.DisposeAsync();
             connections.Remove(first);
             await other.WaitForPresenceAsync(owner.UserId, UserOnlineState.Offline, token);
-            presence.GetConnections(owner.UserId).Should().BeEmpty();
+            await WaitForOfflineAsync(presence, owner.UserId, token);
         }
         finally
         {
@@ -422,12 +424,12 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
         }
     }
 
-    private static async Task WaitForConnectionCountAsync(
-        IUserPresence presence, long userId, int count, CancellationToken token)
+    private static async Task WaitForOfflineAsync(
+        IUserPresence presence, long userId, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        while (presence.GetConnections(userId).Count != count)
+        while (await presence.IsOnlineAsync(userId, timeout.Token))
             await Task.Delay(20, timeout.Token);
     }
 
@@ -487,7 +489,13 @@ public sealed class SignalRChatIntegrationTests(ApiWebApplicationFactory factory
         {
             UserId = user.UserId;
             Hub = new HubConnectionBuilder()
-                .AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+                .AddJsonProtocol(options =>
+                {
+                    options.PayloadSerializerOptions.Converters.Add(
+                        new SnowflakeIdJsonConverter(SnowflakeMode.Long));
+                    options.PayloadSerializerOptions.Converters.Add(
+                        new JsonStringEnumConverter());
+                })
                 .WithUrl(new Uri(factory.Server.BaseAddress, "/hubs/realtime"), options =>
                 {
                     options.Transports = HttpTransportType.LongPolling;

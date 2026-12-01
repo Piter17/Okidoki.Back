@@ -29,6 +29,8 @@ if (isOpenApiGeneration)
 {
     builder.Configuration["ConnectionStrings:AppDb"] ??= "Server=localhost;Database=OpenApiBuild;User Id=unused;Password=unused;TrustServerCertificate=True";
     builder.Configuration["ConnectionStrings:BlobStorage"] ??= "UseDevelopmentStorage=true";
+    builder.Configuration["ConnectionStrings:Redis"] ??= "localhost:6379,abortConnect=false";
+    builder.Configuration["AppConfig:DisableRealtimeWorkers"] = "true";
     builder.Configuration.SetValue((ImageStorageOptions x) => x.Provider, ImageStorageProvider.Azure);
     builder.Configuration.SetValue((AppOptions x) => x.JsonLongAsString, false);
     builder.Configuration.SetValue((AppOptions x) => x.SnowflakeMode, SnowflakeMode.Long);
@@ -37,7 +39,6 @@ else
 {
     if (builder.Configuration.GetValue((ImageStorageOptions x) => x.Provider) == ImageStorageProvider.Azure)
         builder.Services.AddHostedService<BlobStorageInitializer>();
-    builder.Services.AddHostedService<CacheInitalizer>();
 }
 
 builder.Services.AddControllers();

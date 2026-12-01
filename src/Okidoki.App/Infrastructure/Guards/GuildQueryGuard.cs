@@ -1,12 +1,13 @@
 using System.Reflection;
 using LiteBus.Messaging.Abstractions;
 using Okidoki.App.Exceptions;
+using Okidoki.App.Interfaces.Services.RealTime;
 
 namespace Okidoki.App.Infrastructure.Guards;
 
 public class GuildChannelGuard<TOperation>(
     IUserContext userContext,
-    IOnlineCache onlineCache,
+    IRealTimeRecipientSource recipientSource,
     IGuildAuthorizationService authorization
 ) : IMessageGuard<TOperation>
     where TOperation : IGuildChannelOperation
@@ -21,14 +22,14 @@ public class GuildChannelGuard<TOperation>(
 
         var permissions = GuildGuardAuthorization.GetPermissions(message);
 
-        var guild = onlineCache.GetGuildByChannelId(channelId);
-        if (guild is null)
+        var guildId = await recipientSource.GetGuildIdForChannelAsync(channelId, cancellationToken);
+        if (guildId is null)
             return Verdict.Deny($"User has no access for channel {channelId}.");
 
         return await GuildGuardAuthorization.DecideAsync(
             authorization,
             userId,
-            guild.GuildId,
+            guildId.Value,
             permissions,
             $"User has no access for channel {channelId}.",
             cancellationToken

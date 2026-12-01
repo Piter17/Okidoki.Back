@@ -2,8 +2,21 @@ namespace Okidoki.App.Interfaces.Services.RealTime;
 
 public interface IUserPresence
 {
-    void Add(long userId, string connectionId);
-    void Remove(long userId, string connectionId);
-    IReadOnlySet<string> GetConnections(long userId);
-    bool IsOnline(long userId);
+    Task<bool> AddConnectionAsync(
+        long userId,
+        string connectionId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> RemoveConnectionAsync(
+        long userId,
+        string connectionId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> IsOnlineAsync(
+        long userId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<long, bool>> GetOnlineStatesAsync(
+        IEnumerable<long> userIds,
+        CancellationToken cancellationToken = default);
 }

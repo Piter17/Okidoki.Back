@@ -402,13 +402,17 @@ public sealed class ImageStorageTests
             .Should().ThrowAsync<OptionsValidationException>().WithMessage($"*{expected}*");
     }
 
-    private static IHost CreateValidationHost(IConfiguration config) =>
-        new HostBuilder().ConfigureServices(services =>
+    private static IHost CreateValidationHost(IConfiguration config)
+    {
+        config["Audit:Environment"] ??= "test";
+        config["Audit:Region"] ??= "local";
+        return new HostBuilder().ConfigureServices(services =>
         {
             services.AddSingleton(config);
             services.AddApplicationServices(config);
             services.RemoveAll<IHostedService>();
         }).Build();
+    }
 
     private static R2ImageStorageService CreateStorage(IAmazonS3 client, string? cdnEndpoint = null) =>
         new(client, Options.Create(new R2StorageOptions

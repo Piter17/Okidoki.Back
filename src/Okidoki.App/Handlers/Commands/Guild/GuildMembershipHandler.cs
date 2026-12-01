@@ -10,7 +10,6 @@ public sealed class GuildMembershipHandler(
     IGuildRepository repository,
     IGuildMutationTransaction transactions,
     IGuildInvitationService guildService,
-    IOnlineCache onlineCache,
     IRealTimeNotifier realTimeNotifier,
     IUserContext userContext,
     IExecutionContext execution
@@ -47,7 +46,6 @@ public sealed class GuildMembershipHandler(
         var member = execution.Data.Get<GuildMembership>();
         repository.RemoveMembership(member);
         await transactions.CommitAsync(cancellationToken);
-        onlineCache.RemoveUserFromGuild(member.GuildId, member.UserId);
         await realTimeNotifier.LeaveGuildAsync(member.UserId, member.GuildId, cancellationToken);
         return true;
     }

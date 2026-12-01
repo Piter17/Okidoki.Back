@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Okidoki.Domain.Entities;
 using Okidoki.Infrastructure.Audit;
 using Okidoki.Infrastructure.Extensions;
+using Okidoki.Kafka.Outbox;
 
 namespace Okidoki.Infrastructure.Data;
 
@@ -23,12 +24,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<GuildInvitation> GuildInvitations { get; set; } = default!;
     public DbSet<GuildAuthorizationOutboxMessage> GuildAuthorizationOutbox { get; set; } = default!;
     public DbSet<AuditOutboxMessage> AuditOutbox { get; set; } = default!;
+    public DbSet<KafkaOutboxMessage> KafkaOutbox { get; set; } = default!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
         modelBuilder.ApplyConfiguration(new AuditOutboxMessageConfiguration());
+        modelBuilder.ApplyConfiguration(new KafkaOutboxMessageConfiguration());
 
         modelBuilder.Entity<Identity>(b =>
         {

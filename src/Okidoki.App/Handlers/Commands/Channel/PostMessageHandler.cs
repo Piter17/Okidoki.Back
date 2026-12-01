@@ -41,6 +41,8 @@ public class PostMessageHandler(
         CancellationToken cancellationToken
     )
     {
+        if (context.Outcome != MediationOutcome.Succeeded)
+            return Task.CompletedTask;
         var msg = executionContext.Data.Get<ChatMessage>();
         return eventMediator.PublishAsync(new MessagePostedEvent(msg), cancellationToken);
     }
@@ -75,6 +77,8 @@ public class EditMessageHandler(
         CancellationToken cancellationToken
     )
     {
+        if (context.Outcome != MediationOutcome.Succeeded)
+            return Task.CompletedTask;
         var msg = executionContext.Data.Get<ChatMessage>();
         return eventMediator.PublishAsync(new MessageEditedEvent(msg), cancellationToken);
     }
@@ -98,10 +102,14 @@ public class DeleteMessageHandler(
     public Task HandleCompletionAsync(
         MessageCompletionContext<DeleteMessageCommand> context,
         CancellationToken cancellationToken
-    ) =>
-        eventMediator.PublishAsync(
+    )
+    {
+        if (context.Outcome != MediationOutcome.Succeeded)
+            return Task.CompletedTask;
+        return eventMediator.PublishAsync(
             new MessageDeletedEvent(context.Message.ChannelId, context.Message.MessageId),
             cancellationToken
         );
+    }
 }
 

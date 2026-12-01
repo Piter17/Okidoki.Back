@@ -30,8 +30,11 @@ public sealed class GuildQueryHandler(
     public async Task<IReadOnlyList<UserProfileDto>> HandleAsync(GetGuildUsersQuery query, CancellationToken cancellationToken = default)
     {
         var users = await guildRepository.GetUserListAsync(query.GuildId, cancellationToken);
+        var onlineStates = await userPresence.GetOnlineStatesAsync(
+            users.Select(user => user.Id),
+            cancellationToken);
         return users.Select(user => UserProfileMapper.ToDto(user,
-            userPresence.IsOnline(user.Id) ? UserOnlineState.Online : UserOnlineState.Offline)).ToList();
+            onlineStates[user.Id] ? UserOnlineState.Online : UserOnlineState.Offline)).ToList();
     }
 
     public async Task<GuildInvitationDto?> HandleAsync(GetGuildInvitationQuery query, CancellationToken cancellationToken = default)

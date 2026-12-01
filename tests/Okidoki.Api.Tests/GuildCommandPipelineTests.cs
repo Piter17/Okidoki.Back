@@ -4,6 +4,7 @@ using IdGen.DependencyInjection;
 using LiteBus.Commands;
 using LiteBus.Commands.Abstractions;
 using LiteBus.Extensions.Microsoft.DependencyInjection;
+using LiteBus.Events;
 using LiteBus.Messaging;
 using LiteBus.Messaging.Abstractions;
 using LiteBus.Queries;
@@ -284,11 +285,11 @@ public sealed class GuildCommandPipelineTests
         fixture.Authorization.Data = new GuildAuthorizationData(1, true, GuildPermissions.ReadContent);
 
         var guild = await fixture.QueryMediator.QueryAsync(new GetGuildQuery(5), token);
-        guild!.Id.Should().Be(5);
+        guild!.Id.Value.Should().Be(5);
         var users = await fixture.QueryMediator.QueryAsync(new GetGuildUsersQuery(5), token);
-        users.Should().ContainSingle().Which.Id.Should().Be(2);
+        users.Should().ContainSingle().Which.Id.Value.Should().Be(2);
         var profiles = await fixture.QueryMediator.QueryAsync(new GetUserGuildsQuery(), token);
-        profiles.Should().ContainSingle().Which.Id.Should().Be(5);
+        profiles.Should().ContainSingle().Which.Id.Value.Should().Be(5);
 
         fixture.Authorization.Data = new GuildAuthorizationData(1, false, GuildPermissions.ReadContent);
         await fixture.QueryMediator.Invoking(x => x.QueryAsync(new GetGuildQuery(5), token))
@@ -362,17 +363,13 @@ public sealed class GuildCommandPipelineTests
             var invitation = (InvitationServiceProxy)invitationService;
             var storage = new ImageStorage();
             var authorization = new AuthorizationSource();
-            var cache = new OnlineCache(new InMemoryUserPresence(), NullLogger<OnlineCache>.Instance);
-            await cache.InitGuildAsync(new GuildCacheEntry(5, [2], new()
-            {
-                [20] = new GuildRoleCacheEntry(5, 20, "admin", GuildPermissions.Administrator, []),
-            }, [10]));
+            var recipients = new TestRecipientSource();
 
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddIdGen(1);
             services.AddSingleton<IUserContext>(new UserContext { UserId = 2 });
-            services.AddSingleton<IOnlineCache>(cache);
+            services.AddSingleton<IRealTimeRecipientSource>(recipients);
             services.AddSingleton<IUserPresence, InMemoryUserPresence>();
             services.AddSingleton<IChatRepository>(chat);
             services.AddSingleton<IGuildRepository>(guildRepository);
@@ -392,8 +389,22 @@ public sealed class GuildCommandPipelineTests
                 liteBus.AddMessaging(c => c.RegisterFromAssembly(assembly));
                 liteBus.AddCommands(c => c.RegisterFromAssembly(assembly).UseUnitOfWork<PipelineUnitOfWork>());
                 liteBus.AddQueries(c => c.RegisterFromAssembly(assembly));
+                liteBus.AddEvents(c => c.RegisterFromAssembly(assembly));
             });
             return new PipelineFixture(services.BuildServiceProvider(), chat, guild, notifier, storage, authorization, invitation);
+        }
+
+        private sealed class TestRecipientSource : IRealTimeRecipientSource
+        {
+            public Task<long?> GetGuildIdForChannelAsync(
+                long channelId, CancellationToken cancellationToken = default) =>
+                Task.FromResult<long?>(channelId == 10 ? 5 : null);
+            public Task<IReadOnlyList<long>> GetGuildMemberIdsAsync(
+                long guildId, CancellationToken cancellationToken = default) =>
+                Task.FromResult<IReadOnlyList<long>>(guildId == 5 ? [2] : []);
+            public Task<IReadOnlyList<long>> GetKnownUserIdsAsync(
+                long userId, CancellationToken cancellationToken = default) =>
+                Task.FromResult<IReadOnlyList<long>>([userId]);
         }
 
         public class UserProfileServiceProxy : DispatchProxy

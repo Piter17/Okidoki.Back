@@ -10,8 +10,7 @@ namespace Okidoki.App.Handlers.Commands.Guild;
 public sealed class UpdateGuildProfileHandler(
     IGuildRepository guildRepository,
     IImageStorageService imageStorage,
-    IRealTimeNotifier realTimeNotifier,
-    IExecutionContext execution)
+    IRealTimeNotifier realTimeNotifier)
     : ICommandHandler<UpdateGuildNameCommand, GuildProfileDto?>,
       ICommandHandler<UpdateGuildImageCommand, GuildProfileDto?>,
       ICommandCompletionHandler<UpdateGuildNameCommand, GuildProfileDto?>,
@@ -24,7 +23,6 @@ public sealed class UpdateGuildProfileHandler(
             return null;
 
         profile.Name = command.Name.Trim();
-        execution.Data.Set(profile);
         return GuildMapper.ToDto(profile);
     }
 
@@ -40,7 +38,6 @@ public sealed class UpdateGuildProfileHandler(
             throw new InvalidOperationException("Guild image upload failed.", result.Error);
 
         profile.Image = result.ResourceUri.ToString();
-        execution.Data.Set(profile);
         return GuildMapper.ToDto(profile);
     }
 
@@ -54,13 +51,15 @@ public sealed class UpdateGuildProfileHandler(
         CancellationToken cancellationToken) =>
         NotifyCompletedAsync(context.Outcome, context.Message.GuildId, cancellationToken);
 
-    private Task NotifyCompletedAsync(
+    private async Task NotifyCompletedAsync(
         MediationOutcome outcome, long guildId, CancellationToken cancellationToken)
     {
         if (outcome != MediationOutcome.Succeeded)
-            return Task.CompletedTask;
+            return;
 
-        var profile = execution.Data.Get<GuildProfile>();
-        return realTimeNotifier.GuildProfileChangedAsync(guildId, profile, cancellationToken);
+        var profile = await guildRepository.GetProfileAsync(guildId, cancellationToken)
+            ?? throw new InvalidOperationException(
+                $"Guild {guildId} was not found while publishing its profile update.");
+        await realTimeNotifier.GuildProfileChangedAsync(guildId, profile, cancellationToken);
     }
 }

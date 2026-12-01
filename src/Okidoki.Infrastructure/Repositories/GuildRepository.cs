@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Okidoki.App.Interfaces.Repositories;
-using Okidoki.App.Services;
 using Okidoki.Domain.Entities;
 using Okidoki.Infrastructure.Data;
 
@@ -33,39 +32,6 @@ public class GuildRepository(AppDbContext context) : IGuildRepository
             .ToListAsync(cancellationToken: cancellationToken);
 
         return entities;
-    }
-
-    private IQueryable<Guild> GuildCacheQuery => context.Guilds
-        .AsNoTracking()
-        .AsSplitQuery()
-        .Include(x => x.GuildUsers)
-        .Include(x => x.Channels)
-        .Include(x => x.Roles)
-            .ThenInclude(x => x.UsersMembership);
-
-    private static GuildCacheEntry ToCacheEntry(Guild guild) => new(
-        guild.Id,
-        [.. guild.GuildUsers.Select(x => x.UserId)],
-        guild.Roles.ToDictionary(
-            role => role.Id,
-            role => new GuildRoleCacheEntry(role)),
-        [.. guild.Channels.Select(x => x.Id)]);
-
-    public async Task<HashSet<GuildCacheEntry>> GetCacheAsync(
-        CancellationToken cancellationToken = default)
-    {
-        var guilds = await GuildCacheQuery.ToListAsync(cancellationToken);
-        return [.. guilds.Select(ToCacheEntry)];
-    }
-
-    public async Task<GuildCacheEntry> GetCacheAsync(
-        long guildId,
-        CancellationToken cancellationToken = default)
-    {
-        var guild = await GuildCacheQuery
-            .SingleAsync(x => x.Id == guildId, cancellationToken);
-
-        return ToCacheEntry(guild);
     }
 
     public Task<bool> IsMemberAsync(long userId, long guildId, CancellationToken cancellationToken = default)

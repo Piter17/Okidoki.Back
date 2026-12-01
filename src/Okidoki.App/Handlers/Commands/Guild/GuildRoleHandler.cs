@@ -8,8 +8,8 @@ using Okidoki.App.Mapping;
 namespace Okidoki.App.Handlers.Commands.Guild;
 
 public sealed class GuildRoleHandler(
-    IGuildRoleRepository roles, IGuildRepository guilds, IGuildMutationTransaction transaction,
-    IOnlineCache cache, IIdGenerator<long> ids, IExecutionContext execution)
+    IGuildRoleRepository roles, IGuildMutationTransaction transaction,
+    IIdGenerator<long> ids, IExecutionContext execution)
     : ICommandHandler<CreateGuildRoleCommand, GuildRoleDto>, ICommandHandler<RemoveGuildRoleCommand, bool>,
       ICommandHandler<AssignGuildRoleCommand, bool>, ICommandHandler<UnassignGuildRoleCommand, bool>,
       ICommandHandler<MoveGuildRoleCommand, bool>
@@ -23,7 +23,6 @@ public sealed class GuildRoleHandler(
         };
         await roles.AddRoleAsync(role, ct);
         await transaction.CommitAsync(ct);
-        cache.AddRole(role);
         return GuildMapper.ToDto(role);
     }
 
@@ -32,7 +31,6 @@ public sealed class GuildRoleHandler(
         var role = execution.Data.Get<GuildRole>();
         await roles.RemoveRoleAsync(role, ct);
         await transaction.CommitAsync(ct);
-        cache.RemoveRole(role.GuildId, role.Id);
         return true;
     }
 
@@ -56,10 +54,6 @@ public sealed class GuildRoleHandler(
             await roles.SaveAssignmentAsync(role.GuildId, ct);
         }
         await transaction.CommitAsync(ct);
-        var updated = assign ? cache.AddUserToRole(role.GuildId, role.Id, member.UserId)
-            : cache.RemoveUserFromRole(role.GuildId, role.Id, member.UserId);
-        if (!updated)
-            await cache.InitGuildAsync(await guilds.GetCacheAsync(role.GuildId, ct));
         return true;
     }
 

@@ -7,7 +7,6 @@ public sealed class GuildInvitationService(
     IGuildRepository guildRepository,
     IGuildInvitationRepository invitations,
     IGuildMutationTransaction transactions,
-    IOnlineCache onlineCache,
     IRealTimeNotifier realTimeNotifier) : IGuildInvitationService
 {
     public Task<GuildInvitation?> GetInvitationAsync(string invitationCode, CancellationToken cancellationToken = default)
@@ -44,7 +43,6 @@ public sealed class GuildInvitationService(
 
         if (guild is not null && joined)
         {
-            onlineCache.AddUserToGuild(guildId, userId);
             await realTimeNotifier.JoinGuildAsync(userId, guild, cancellationToken);
         }
         return guild;

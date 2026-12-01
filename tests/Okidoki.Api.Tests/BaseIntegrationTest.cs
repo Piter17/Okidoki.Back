@@ -19,14 +19,6 @@ public class BaseIntegrationTest(ApiWebApplicationFactory factory, ITestOutputHe
     protected ITestOutputHelper Output { get; } = output;
     private ApiClientSession AuthClient { get; } = ApiClientSession.Create(factory);
     private List<UserClient> Users { get; } = [];
-    protected readonly IOnlineCache cache = factory.Services.GetRequiredService<IOnlineCache>();
-
-    protected async Task ReinitCache()
-    {
-        await using var scope = Factory.Services.CreateAsyncScope();
-        var loader = scope.ServiceProvider.GetRequiredService<ICacheLoader>();
-        await loader.InitAsync();
-    }
 
     protected async Task SetEveryonePermissionsAsync(
         long guildId,
@@ -49,8 +41,6 @@ public class BaseIntegrationTest(ApiWebApplicationFactory factory, ITestOutputHe
             }
         );
         await db.SaveChangesAsync(token);
-        var repository = scope.ServiceProvider.GetRequiredService<IGuildRepository>();
-        await cache.InitGuildAsync(await repository.GetCacheAsync(guildId, token));
     }
 
     protected async Task<UserClient> CreateUserInstance(

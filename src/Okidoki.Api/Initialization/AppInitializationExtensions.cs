@@ -30,6 +30,8 @@ using Okidoki.Infrastructure.RealTime;
 using Okidoki.Infrastructure.Repositories;
 using Okidoki.Infrastructure.Security;
 using Okidoki.Infrastructure.Storage;
+using Okidoki.Kafka;
+using Okidoki.Kafka.Outbox;
 using Okidoki.Redis;
 using StackExchange.Redis;
 
@@ -48,6 +50,8 @@ public static class AppInitializationExtensions
         services.BindConfig<ImageStorageOptions>();
         services.BindConfig<GuildAuthorizationRedis>();
         services.BindConfig<SimulatedLatencyOptions>();
+        services.Configure<RedisUserPresenceOptions>(
+            configuration.GetSection("RedisPresence"));
 
         var instanceId = configuration.GetValue((AppOptions x) => x.InstanceId);
 
@@ -156,17 +160,44 @@ public static class AppInitializationExtensions
         var redisAuthorizationEnabled = configuration.GetValue(
             (GuildAuthorizationRedis x) => x.AuthorizationEnabled
         );
-        if (redisPublisherEnabled || redisAuthorizationEnabled)
+        var redisConnectionString = configuration.GetConnectionString("Redis");
+        var requireRealtime = configuration.GetValue<bool>(
+            "AppConfig:RequireRealtimeServices");
+        if (requireRealtime && string.IsNullOrWhiteSpace(redisConnectionString))
         {
-            services.AddSingleton<IConnectionMultiplexer>(sp =>
+            throw new InvalidOperationException(
+                "ConnectionStrings:Redis must be configured for real-time presence.");
+        }
+
+        var useRedis = !string.IsNullOrWhiteSpace(redisConnectionString)
+            || redisPublisherEnabled
+            || redisAuthorizationEnabled;
+        if (useRedis)
+        {
+            services.AddSingleton<IConnectionMultiplexer>(_ =>
             {
-                _ = sp.GetRequiredService<IOptions<GuildAuthorizationRedis>>().Value;
-                var redisOptions = ConfigurationOptions.Parse(
-                    configuration.GetConnectionString("Redis")!
-                );
+                if (string.IsNullOrWhiteSpace(redisConnectionString))
+                    throw new InvalidOperationException(
+                        "ConnectionStrings:Redis must be configured.");
+                var redisOptions = ConfigurationOptions.Parse(redisConnectionString);
                 redisOptions.AbortOnConnectFail = false;
                 return ConnectionMultiplexer.Connect(redisOptions);
             });
+            services.AddSingleton<RedisUserPresence>(sp => new(
+                sp.GetRequiredService<IConnectionMultiplexer>(),
+                sp.GetRequiredService<IOptions<GuildAuthorizationRedis>>().Value.KeyPrefix,
+                instanceId,
+                sp.GetRequiredService<IOptions<RedisUserPresenceOptions>>().Value));
+            services.AddSingleton<IUserPresence>(sp =>
+                sp.GetRequiredService<RedisUserPresence>());
+        }
+        var disableRealtimeWorkers = configuration.GetValue<bool>(
+            "AppConfig:DisableRealtimeWorkers");
+        if (useRedis && !disableRealtimeWorkers)
+            services.AddHostedService<RedisPresenceWorker>();
+
+        if (redisPublisherEnabled || redisAuthorizationEnabled)
+        {
             services.AddSingleton(sp => new RedisGuildAuthorizationStore(
                 sp.GetRequiredService<IConnectionMultiplexer>(),
                 sp.GetRequiredService<IOptions<GuildAuthorizationRedis>>().Value.KeyPrefix
@@ -206,10 +237,40 @@ public static class AppInitializationExtensions
             // options.KeepAliveInterval = TimeSpan.FromSeconds(10);
             // options.ClientTimeoutInterval = TimeSpan.FromSeconds(30);
         });
-        services.AddScoped<IRealTimeNotifier, SignalRRealTimeNotifier>();
-        services.AddScoped<ICacheLoader, CacheLoader>();
-        services.AddSingleton<IUserPresence, InMemoryUserPresence>();
-        services.AddSingleton<IOnlineCache, OnlineCache>();
+        var kafkaSection = configuration.GetSection("Kafka");
+        if (requireRealtime && !kafkaSection.Exists())
+        {
+            throw new InvalidOperationException(
+                "Kafka must be configured for multi-instance real-time delivery.");
+        }
+        if (kafkaSection.Exists())
+        {
+            var kafka = kafkaSection.Get<KafkaProducerOptions>()
+                ?? throw new InvalidOperationException("Kafka must be configured.");
+            services.AddSingleton(kafka);
+            var kafkaConsumer = new KafkaConsumerOptions
+            {
+                BootstrapServers = kafka.BootstrapServers,
+                Topic = kafka.Topic,
+                ClientId = configuration["Kafka:ConsumerClientId"]
+                    ?? "okidoki-realtime-consumer",
+                GroupIdPrefix = configuration["Kafka:GroupIdPrefix"]
+                    ?? KafkaConsumerOptions.DefaultGroupIdPrefix,
+                InstanceId = instanceId,
+            };
+            _ = kafkaConsumer.GetGroupId();
+            services.AddSingleton(kafkaConsumer);
+            services.AddSingleton<IRealTimeEnvelopeProducer, KafkaRealTimeProducer>();
+            services.AddScoped<IRealTimeNotifier, KafkaRealTimeNotifier>();
+            services.AddSingleton(new KafkaSqlOutboxProcessorOptions());
+            services.AddSingleton<SignalRRealTimeDispatcher>();
+            if (!disableRealtimeWorkers)
+            {
+                services.AddHostedService<KafkaRealTimeConsumerWorker>();
+                services.AddHostedService<KafkaOutboxWorker>();
+            }
+        }
+        services.AddScoped<IRealTimeRecipientSource, SqlRealTimeRecipientSource>();
 
         return services;
     }
