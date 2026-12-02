@@ -34,8 +34,11 @@ public sealed class AuditPublisherInitializer(
                 ["Audit:Region must be configured."]
             );
 
-        await client.HeadBucketAsync(
-            new HeadBucketRequest { BucketName = storageOptions.BucketName },
+        await AuditBucket.EnsureAsync(
+            client,
+            storageOptions,
+            storageOptions.CreateBucketIfMissing,
+            logger,
             cancellationToken
         );
 
@@ -56,4 +59,38 @@ public sealed class AuditPublisherInitializer(
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+public static class AuditBucket
+{
+    public static async Task EnsureAsync(
+        IAmazonS3 client,
+        AuditS3Options options,
+        bool createIfMissing,
+        ILogger logger,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await client.HeadBucketAsync(
+                new HeadBucketRequest { BucketName = options.BucketName },
+                cancellationToken
+            );
+        }
+        catch (AmazonS3Exception exception) when (
+            createIfMissing
+            && exception.StatusCode == System.Net.HttpStatusCode.NotFound
+        )
+        {
+            logger.LogInformation(
+                "Audit bucket {BucketName} is missing; creating it because bucket creation is enabled.",
+                options.BucketName
+            );
+            await client.PutBucketAsync(
+                new PutBucketRequest { BucketName = options.BucketName },
+                cancellationToken
+            );
+        }
+    }
 }

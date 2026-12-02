@@ -8,6 +8,7 @@ public class AppOptions : ConfigBase<AppOptions>, IConfigSection
     public SnowflakeMode SnowflakeMode { get; init; } = SnowflakeMode.Long;
     public bool JsonLongAsString { get; init; } = false;
     public AnonymousRegister AnonymousRegisterPolicy { get; init; } = AnonymousRegister.Deny;
+    public bool RequireSharedAuthentication { get; init; }
     [Range(1, int.MaxValue)]
     public int? ImageReadUrlLifetimeSeconds { get; init; }
 

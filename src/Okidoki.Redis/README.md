@@ -25,7 +25,7 @@ the authorized channel. `GuildMessageGuard` loads the message once and shares
 it with the handler through the LiteBus execution context.
 
 For SignalR message additions, edits, deletions and typing events,
-[`SignalRRealTimeNotifier`](../Okidoki.Api/Hubs/SignalRRealTimeNotifier.cs)
+[`KafkaRealTimeNotifier`](../Okidoki.Api/Hubs/KafkaRealTimeNotifier.cs)
 filters candidate channel members by `ReadContent` using the same authorization
 rules and data source as HTTP. The SQL source loads the guild's memberships
 and roles in a batch; the Redis source reads one snapshot per event. Other
@@ -296,44 +296,8 @@ reconciled. Direct database writes, mutation paths outside the guild repository,
 and writes from older application versions may not enqueue refreshes. The command
 and metrics do not address those ongoing synchronization gaps.
 
-## Status and remaining work
+## Development status
 
-Already implemented:
-
-- Shared authorization rules and configurable SQL/Redis data sources.
-- Transactional outbox for the repository mutations listed above, snapshot
-  publishing with retries, version fencing and tombstones.
-- Manual rebuild of one guild or all guilds, with progress and error reporting.
-- In-process metrics for backlog, worker activity and snapshot failures.
-- Integration coverage for snapshot versioning, retry, rollback, rebuild,
-  monitoring and guard decisions before and after outbox publication. See
-  [`GuildAuthorizationOutboxTests`](../../tests/Okidoki.Api.Tests/GuildAuthorizationOutboxTests.cs)
-  and [`RedisGuildAuthorizationStoreTests`](../../tests/Okidoki.Api.Tests/RedisGuildAuthorizationStoreTests.cs).
-  The guard test invokes the processor explicitly; it is not an end-to-end
-  test of the production worker's background scheduling.
-
-Before relying on Redis authorization in production:
-
-- Connect a metrics collector and configure alerts; the application does not
-  currently export metrics or deliver alerts itself. Define an acceptable lag
-  and an incident response for a stale snapshot or blocked queue.
-- Establish and exercise a recovery runbook. Loss or corruption of Redis data
-  is not automatically detected or reconciled, and a drained outbox does not
-  prove that Redis still contains valid snapshots.
-- Ensure all authorization-related mutations, direct SQL maintenance and
-  rolling-deployment versions reliably trigger refreshes. Periodic
-  reconciliation or another recovery mechanism may be needed for changes
-  outside the covered repository paths.
-- Resolve or explicitly accept the per-instance `IOnlineCache`
-  channel-to-guild synchronization limitation, and validate multi-instance
-  behavior.
-- Validate the rollout, recovery, monitoring and performance in the target
-  environment. In particular, account for the per-instance outbox sampling
-  query, single serialized publisher and head-of-line blocking.
-
-For future development, every new operation that changes a guild's owner,
-membership, role permissions or role assignments must enqueue an authorization
-refresh transactionally with the SQL change. A guild deletion must likewise
-queue a refresh so the publisher can write a tombstone. Do not rely on Redis
-snapshots as a strongly consistent authorization source or silently fall back
-to SQL on a missing or invalid snapshot.
+Implementation status, production-readiness gaps, and future development
+invariants are tracked in the
+[Redis authorization roadmap](../../devroadmap/redis-authorization.md).

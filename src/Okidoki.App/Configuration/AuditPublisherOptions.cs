@@ -39,4 +39,6 @@ public sealed class AuditS3Options : ConfigBase<AuditS3Options>, IConfigSection
 
     [Range(1, 36500)]
     public int RetentionDays { get; init; } = 90;
+
+    public bool CreateBucketIfMissing { get; init; }
 }

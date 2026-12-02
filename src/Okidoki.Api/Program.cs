@@ -17,8 +17,14 @@ using Okidoki.App.Infrastructure.Commands.Friend;
 
 if (args.Length > 0 && args[0] == "rebuild-guild-authorization")
 {
-    var configuration = WebApplication.CreateBuilder().Configuration;
+    var configuration = WebApplication.CreateBuilder(args).Configuration;
     Environment.ExitCode = await GuildAuthorizationRebuildCommand.RunAsync(args[1..], configuration);
+    return;
+}
+if (args.Length > 0 && args[0] == "system-role")
+{
+    var configuration = WebApplication.CreateBuilder(args).Configuration;
+    Environment.ExitCode = await SystemRoleCommand.RunAsync(args[1..], configuration);
     return;
 }
 

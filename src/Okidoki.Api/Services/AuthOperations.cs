@@ -1,57 +1,65 @@
 using System.Diagnostics;
 using System.Text.Encodings.Web;
 using IdGen;
+using LiteBus.Messaging.Abstractions;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using Okidoki.Api.Controllers;
 using Okidoki.Domain.Entities;
 using Okidoki.Infrastructure.Data;
 using Okidoki.Infrastructure.Exceptions;
-using Okidoki.Api.Controllers;
+using LiteBusValidationFailure = LiteBus.Messaging.Abstractions.ValidationFailure;
 
 namespace Okidoki.Api.Services;
 
 public sealed class AuthOperations(
-        IIdGenerator<long> _idGenerator,
-        UserManager<Identity> _userManager,
-        IUserStore<Identity> _userStore,
-        SignInManager<Identity> _signInManager,
-        IEmailSender<Identity> _emailSender,
-        IGuildInvitationService _guildService,
-        IUserService _userService,
-        LinkGenerator _linkGenerator,
-        IOptions<AppOptions> _registerOptions,
-        IOptions<IdentityOptions> _identityOptions,
-        AppDbContext _dbContext,
-        IHttpContextAccessor _httpContextAccessor
-    )
+    IIdGenerator<long> _idGenerator,
+    UserManager<Identity> _userManager,
+    IUserStore<Identity> _userStore,
+    SignInManager<Identity> _signInManager,
+    IEmailSender<Identity> _emailSender,
+    IGuildInvitationService _guildService,
+    IUserService _userService,
+    LinkGenerator _linkGenerator,
+    IOptions<AppOptions> _registerOptions,
+    IOptions<IdentityOptions> _identityOptions,
+    AppDbContext _dbContext,
+    IHttpContextAccessor _httpContextAccessor
+)
 {
-    private HttpContext HttpContext => _httpContextAccessor.HttpContext
+    private HttpContext HttpContext =>
+        _httpContextAccessor.HttpContext
         ?? throw new InvalidOperationException("An HTTP context is required for authentication.");
     private const string _confirmEmailRoute = $"{AuthController.ControllerRoute}/confirmEmail";
     private const string _confirmEmailEndpointName = $"MapIdentityApi-{_confirmEmailRoute}";
 
     private IUserEmailStore<Identity> _emailStore => (IUserEmailStore<Identity>)_userStore;
 
-    public async Task<ActionResult<RegisterOptionsDto>> GetRegisterOptions() 
+    public async Task<ActionResult<RegisterOptionsDto>> GetRegisterOptions()
     {
-        return new RegisterOptionsDto{
+        return new RegisterOptionsDto
+        {
             AnonymousRegister = _registerOptions.Value.AnonymousRegisterPolicy,
             Password = _identityOptions.Value.Password,
         };
     }
 
     // other methods are mapped in .MapIdentityApi<TUser>()
-    public async Task<Results<Created<RegisterResponse>, ValidationProblem>>
-        RegisterUser(RegistrationRequest request)
+    public async Task<Results<Created<RegisterResponse>, ValidationProblem>> RegisterUser(
+        RegistrationRequest request
+    )
     {
         if (!_userManager.SupportsUserEmail)
         {
-            throw new NotSupportedException("(MapIdentityApi) requires a user store with email support.");
+            throw new NotSupportedException(
+                "(MapIdentityApi) requires a user store with email support."
+            );
         }
 
         var email = request.Email;
@@ -73,7 +81,7 @@ public sealed class AuthOperations(
                 Id = userId,
                 Username = userName,
                 Nickname = request.ProfileName,
-            }
+            },
         };
         await _userStore.SetUserNameAsync(user, email, CancellationToken.None);
         await _emailStore.SetEmailAsync(user, email, CancellationToken.None);
@@ -93,26 +101,29 @@ public sealed class AuthOperations(
 
             await SendConfirmationEmailAsync(user, HttpContext, email);
 
-            return TypedResults.Created($"api/auth/users/{userId}", new RegisterResponse
-            {
-                UserId = userId,
-                UserName = userName,
-            });
+            return TypedResults.Created(
+                $"api/auth/users/{userId}",
+                new RegisterResponse { UserId = userId, UserName = userName }
+            );
         }
         catch (DbUpdateException exception)
             when (exception.IsUniqueConstraintViolation("FK_UserProfiles_Accounts_UserId"))
         {
-            return CreateValidationProblem(IdentityResult.Failed(
-            new IdentityError
-            {
-                Code = "DuplicateUserName",
-                Description = $"Username `{userName}` is already taken.",
-            }
-            ));
+            return CreateValidationProblem(
+                IdentityResult.Failed(
+                    new IdentityError
+                    {
+                        Code = "DuplicateUserName",
+                        Description = $"Username `{userName}` is already taken.",
+                    }
+                )
+            );
         }
     }
 
-    public async Task<Results<EmptyHttpResult, ValidationProblem>> Register(AnonymusRegistrationRequest request)
+    public async Task<Results<EmptyHttpResult, ValidationProblem>> Register(
+        AnonymusRegistrationRequest request
+    )
     {
         var anonymusOptions = _registerOptions.Value.AnonymousRegisterPolicy;
         if (anonymusOptions == AnonymousRegister.Deny)
@@ -124,12 +135,10 @@ public sealed class AuthOperations(
         {
             invitation = await _guildService.GetInvitationAsync(request.GuildInvitationCode!);
         }
-        if (anonymusOptions == AnonymousRegister.AllowOnInvite
-            && invitation is null)
+        if (anonymusOptions == AnonymousRegister.AllowOnInvite && invitation is null)
         {
             return CreateAnonymusValidationProblem();
         }
-
 
         var profileName = request.ProfileName.Trim();
         var userId = _idGenerator.CreateId();
@@ -142,7 +151,7 @@ public sealed class AuthOperations(
                 Id = userId,
                 Username = username,
                 Nickname = profileName,
-            }
+            },
         };
         await _userStore.SetUserNameAsync(user, username, CancellationToken.None);
 
@@ -159,7 +168,6 @@ public sealed class AuthOperations(
                 await _guildService.AcceptInvitationAsync(userId, invitation.Code);
             }
 
-
             _signInManager.AuthenticationScheme = IdentityConstants.BearerScheme;
             await _signInManager.SignInAsync(user, isPersistent: false);
 
@@ -168,17 +176,21 @@ public sealed class AuthOperations(
         catch (DbUpdateException exception)
             when (exception.IsUniqueConstraintViolation("FK_UserProfiles_Accounts_UserId"))
         {
-            return CreateValidationProblem(IdentityResult.Failed(
-                new IdentityError
-                {
-                    Code = "DuplicateUserName",
-                    Description = $"Username `{request.ProfileName}` is already taken.",
-                }
-            ));
+            return CreateValidationProblem(
+                IdentityResult.Failed(
+                    new IdentityError
+                    {
+                        Code = "DuplicateUserName",
+                        Description = $"Username `{request.ProfileName}` is already taken.",
+                    }
+                )
+            );
         }
     }
 
-    public async Task<Results<NoContent, ValidationProblem>> AddCredentials(AddCredentialsRequest request)
+    public async Task<Results<NoContent, ValidationProblem>> AddCredentials(
+        AddCredentialsRequest request
+    )
     {
         if (!_userManager.SupportsUserEmail)
         {
@@ -188,30 +200,36 @@ public sealed class AuthOperations(
         var user = await _userManager.GetUserAsync(HttpContext.User);
         if (user is null)
         {
-            return TypedResults.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["User"] = ["The authenticated user could not be found."],
-            });
+            return TypedResults.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    ["User"] = ["The authenticated user could not be found."],
+                }
+            );
         }
 
-        await using (var transaction = await _dbContext.Database.BeginTransactionAsync(HttpContext.RequestAborted))
+        await using (
+            var transaction = await _dbContext.Database.BeginTransactionAsync(
+                HttpContext.RequestAborted
+            )
+        )
         {
             var usernameResult = await _userManager.SetUserNameAsync(user, request.Email);
             if (!usernameResult.Succeeded)
             {
-                return CreateValidationProblem(usernameResult);
+                await RejectCredentialUpdateAsync(transaction, user, usernameResult);
             }
 
             var passwordResult = await _userManager.AddPasswordAsync(user, request.Password);
             if (!passwordResult.Succeeded)
             {
-                return CreateValidationProblem(passwordResult);
+                await RejectCredentialUpdateAsync(transaction, user, passwordResult);
             }
 
             var emailResult = await _userManager.SetEmailAsync(user, request.Email);
             if (!emailResult.Succeeded)
             {
-                return CreateValidationProblem(emailResult);
+                await RejectCredentialUpdateAsync(transaction, user, emailResult);
             }
 
             await transaction.CommitAsync(HttpContext.RequestAborted);
@@ -223,7 +241,33 @@ public sealed class AuthOperations(
         return TypedResults.NoContent();
     }
 
-    private async Task SendConfirmationEmailAsync(Identity user, HttpContext context, string email, bool isChange = false)
+    private async Task RejectCredentialUpdateAsync(
+        IDbContextTransaction transaction,
+        Identity user,
+        IdentityResult result
+    )
+    {
+        await transaction.RollbackAsync(HttpContext.RequestAborted);
+        _dbContext.Entry(user).State = EntityState.Detached;
+        throw new LiteBusMessageInvalidException(
+            typeof(AddCredentialsCommand),
+            result
+                .Errors.Select(error => new LiteBusValidationFailure(
+                    error.Description,
+                    null,
+                    error.Code
+                ))
+                .ToList(),
+            typeof(AuthOperations)
+        );
+    }
+
+    private async Task SendConfirmationEmailAsync(
+        Identity user,
+        HttpContext context,
+        string email,
+        bool isChange = false
+    )
     {
         var code = isChange
             ? await _userManager.GenerateChangeEmailTokenAsync(user, email)
@@ -231,11 +275,7 @@ public sealed class AuthOperations(
         code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
 
         var userId = await _userManager.GetUserIdAsync(user);
-        var routeValues = new RouteValueDictionary()
-        {
-            ["userId"] = userId,
-            ["code"] = code,
-        };
+        var routeValues = new RouteValueDictionary() { ["userId"] = userId, ["code"] = code };
 
         if (isChange)
         {
@@ -243,18 +283,30 @@ public sealed class AuthOperations(
             routeValues.Add("changedEmail", email);
         }
 
-        var confirmEmailUrl = _linkGenerator.GetUriByName(context, _confirmEmailEndpointName, routeValues)
-            ?? throw new NotSupportedException($"Could not find endpoint named '{_confirmEmailEndpointName}'.");
+        var confirmEmailUrl = _linkGenerator.GetUriByName(
+            context,
+            _confirmEmailEndpointName,
+            routeValues
+        )
+            ?? throw new NotSupportedException(
+                $"Could not find endpoint named '{_confirmEmailEndpointName}'."
+            );
 
-        await _emailSender.SendConfirmationLinkAsync(user, email, HtmlEncoder.Default.Encode(confirmEmailUrl));
+        await _emailSender.SendConfirmationLinkAsync(
+            user,
+            email,
+            HtmlEncoder.Default.Encode(confirmEmailUrl)
+        );
     }
 
     private static ValidationProblem CreateAnonymusValidationProblem()
     {
-        return TypedResults.ValidationProblem(new Dictionary<string, string[]>
-        {
-            ["AnonymusRegisterOff"] = ["AnonymusRegister is currently not available"]
-        });
+        return TypedResults.ValidationProblem(
+            new Dictionary<string, string[]>
+            {
+                ["AnonymusRegisterOff"] = ["AnonymusRegister is currently not available"],
+            }
+        );
     }
 
     private static ValidationProblem CreateValidationProblem(IdentityResult result)

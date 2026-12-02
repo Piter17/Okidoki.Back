@@ -10,6 +10,7 @@ using LiteBus.Messaging;
 using LiteBus.Messaging.Abstractions;
 using LiteBus.Queries;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.SqlClient;
@@ -17,6 +18,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Azure;
 using Microsoft.Extensions.Options;
 using Okidoki.Api.Hubs;
+using Okidoki.Api.Authorization;
 using Okidoki.Api.Services;
 using Okidoki.App.Infrastructure.Audit;
 using Okidoki.App.Infrastructure.Queries.Channel;
@@ -24,6 +26,7 @@ using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services.RealTime;
 using Okidoki.App.Services;
 using Okidoki.Domain.Entities;
+using Okidoki.Domain.Authorization;
 using Okidoki.Infrastructure.Audit;
 using Okidoki.Infrastructure.Data;
 using Okidoki.Infrastructure.RealTime;
@@ -39,6 +42,8 @@ namespace Okidoki.Api.Initialization;
 
 public static class AppInitializationExtensions
 {
+    private const string AuditS3ServiceKey = "AuditS3";
+
     public static IServiceCollection AddApplicationServices(
         this IServiceCollection services,
         IConfiguration configuration
@@ -47,6 +52,40 @@ public static class AppInitializationExtensions
         services.BindConfig<IdentityOptions>("Identity");
         services.BindConfig<AppOptions>();
         services.BindConfig<AuditOptions>();
+        if (configuration.HasSection<AuditS3Options>())
+        {
+            services.BindConfig<AuditS3Options>();
+            services.AddKeyedSingleton<IAmazonS3>(
+                AuditS3ServiceKey,
+                (sp, _) =>
+                {
+                    var options = sp.GetRequiredService<IOptions<AuditS3Options>>().Value;
+                    return new AmazonS3Client(
+                        new BasicAWSCredentials(
+                            options.AccessKeyId!,
+                            options.SecretAccessKey!
+                        ),
+                        new AmazonS3Config
+                        {
+                            ServiceURL = options.ServiceUrl,
+                            AuthenticationRegion = options.AuthenticationRegion,
+                            ForcePathStyle = true,
+                        }
+                    );
+                }
+            );
+            services.AddSingleton<IAuditLogReader>(sp =>
+                new S3AuditLogStore(
+                    sp.GetRequiredKeyedService<IAmazonS3>(AuditS3ServiceKey),
+                    sp.GetRequiredService<IOptions<AuditS3Options>>(),
+                    sp.GetRequiredService<IOptions<AuditOptions>>()
+                )
+            );
+        }
+        else
+        {
+            services.AddSingleton<IAuditLogReader, MissingAuditLogReader>();
+        }
         services.BindConfig<ImageStorageOptions>();
         services.BindConfig<GuildAuthorizationRedis>();
         services.BindConfig<SimulatedLatencyOptions>();
@@ -73,6 +112,7 @@ public static class AppInitializationExtensions
             .AddEntityFrameworkStores<AppDbContext>()
             .AddApiEndpoints();
 
+        AddDataProtection(services, configuration);
         services.AddAuthentication().ConfigureBearerToken();
         services.AddAuthorization(options =>
         {
@@ -81,7 +121,17 @@ public static class AppInitializationExtensions
                 .AddAuthenticationSchemes(IdentityConstants.BearerScheme)
                 .Build();
             options.FallbackPolicy = options.DefaultPolicy;
+            options.AddPolicy(
+                SystemAuthorizationPolicies.Administrator,
+                policy =>
+                {
+                    policy.AddAuthenticationSchemes(IdentityConstants.BearerScheme);
+                    policy.RequireAuthenticatedUser();
+                    policy.AddRequirements(new SystemAdministratorRequirement());
+                }
+            );
         });
+        services.AddScoped<IAuthorizationHandler, SystemAdministratorAuthorizationHandler>();
 
         typeof(AuthCommandHandler)
             .Assembly.GetTypes()
@@ -266,6 +316,7 @@ public static class AppInitializationExtensions
             services.AddSingleton<SignalRRealTimeDispatcher>();
             if (!disableRealtimeWorkers)
             {
+                services.AddHostedService<KafkaTopicInitializer>();
                 services.AddHostedService<KafkaRealTimeConsumerWorker>();
                 services.AddHostedService<KafkaOutboxWorker>();
             }
@@ -273,6 +324,50 @@ public static class AppInitializationExtensions
         services.AddScoped<IRealTimeRecipientSource, SqlRealTimeRecipientSource>();
 
         return services;
+    }
+
+    private static void AddDataProtection(
+        IServiceCollection services,
+        IConfiguration configuration
+    )
+    {
+        var applicationName =
+            configuration["Authentication:DataProtection:ApplicationName"];
+        var keyRingPath = configuration["Authentication:DataProtection:KeyRingPath"];
+        var hasApplicationName = !string.IsNullOrWhiteSpace(applicationName);
+        var hasKeyRingPath = !string.IsNullOrWhiteSpace(keyRingPath);
+        var requireShared = configuration.GetValue<bool>(
+            "AppConfig:RequireSharedAuthentication"
+        );
+
+        if (hasApplicationName != hasKeyRingPath)
+        {
+            throw new InvalidOperationException(
+                "Authentication:DataProtection requires both ApplicationName and KeyRingPath."
+            );
+        }
+        if (requireShared && !hasApplicationName)
+        {
+            throw new InvalidOperationException(
+                "AppConfig:RequireSharedAuthentication requires shared Data Protection configuration."
+            );
+        }
+
+        if (!hasApplicationName)
+        {
+            return;
+        }
+        if (!Path.IsPathRooted(keyRingPath))
+        {
+            throw new InvalidOperationException(
+                "Authentication:DataProtection:KeyRingPath must be an absolute shared path."
+            );
+        }
+
+        services
+            .AddDataProtection()
+            .SetApplicationName(applicationName!)
+            .PersistKeysToFileSystem(new DirectoryInfo(keyRingPath!));
     }
 
     private static void AddImageStorage(

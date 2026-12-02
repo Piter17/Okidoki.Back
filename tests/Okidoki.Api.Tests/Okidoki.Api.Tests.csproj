@@ -40,7 +40,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="images/*.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Assets/Images/*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

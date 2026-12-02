@@ -1,34 +1,38 @@
-using Microsoft.AspNetCore.Identity;
-using Okidoki.Domain.Entities;
+using LiteBus.Commands.Abstractions;
+using LiteBus.Queries.Abstractions;
+using Okidoki.App.Infrastructure.Commands.Account;
+using Okidoki.App.Infrastructure.Queries.Account;
 
 namespace Okidoki.Api.Controllers;
 
-public class UserController(UserManager<Identity> userManager,
-    IUserService userService,
-    IEventMediator eventMediator) 
-        : BaseController
+public class UserController(
+    ICommandMediator commands,
+    IQueryMediator queries
+) : BaseController
 {
     [HttpGet()]
-    public async Task<Results<Ok<IdentityDto>, NotFound>> GetMe()
+    public async Task<Results<Ok<IdentityDto>, NotFound>> GetMe(
+        CancellationToken cancellationToken
+    )
     {
-        if (await userManager.GetUserAsync(User) is not { } user)
-        {
-            return TypedResults.NotFound();
-        }
-        return TypedResults.Ok(new IdentityDto()
-        {
-            Email = await userManager.GetEmailAsync(user) ?? null,
-            UserId = long.Parse(await userManager.GetUserIdAsync(user) ?? throw new NotSupportedException("Users must have an id.")),
-            IsEmailConfirmed = await userManager.IsEmailConfirmedAsync(user),
-        });
+        var identity = await queries.QueryAsync(
+            new GetCurrentIdentityQuery(),
+            cancellationToken
+        );
+        return identity is null ? TypedResults.NotFound() : TypedResults.Ok(identity);
     }
+
 
     [HttpPatch("SetUserName")]
     public async Task<Results<NoContent, NotFound>> UpdateUsername(
         [FromQuery] string username,
         CancellationToken cancellationToken)
     {
-        var user = await userService.UpdateUsernameAsync(CurrentUserId!.Value, username, cancellationToken);
-        return user is null ? TypedResults.NotFound() : TypedResults.NoContent();
+        return await commands.SendAsync(
+            new UpdateUsernameCommand(username),
+            cancellationToken
+        )
+            ? TypedResults.NoContent()
+            : TypedResults.NotFound();
     }
 }

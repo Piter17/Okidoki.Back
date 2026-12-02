@@ -10,6 +10,7 @@ using Okidoki.Infrastructure.Data;
 
 var builder = Host.CreateApplicationBuilder(args);
 var queryOnly = args.FirstOrDefault() == "query";
+var initializeBucketOnly = args.FirstOrDefault() == "init-bucket";
 
 builder
     .Services.AddOptions<AuditOptions>()
@@ -42,7 +43,7 @@ builder.Services.AddSingleton<IAuditLogReader>(sp => sp.GetRequiredService<S3Aud
 builder.Services.AddSingleton<IAuditRetentionManager>(sp =>
     sp.GetRequiredService<S3AuditLogStore>()
 );
-if (!queryOnly)
+if (!queryOnly && !initializeBucketOnly)
 {
     builder
         .Services.AddOptions<AuditPublisherOptions>()
@@ -64,6 +65,18 @@ if (queryOnly)
 {
     var reader = host.Services.GetRequiredService<IAuditLogReader>();
     await AuditArchiveQueryCommand.RunAsync(args, reader, Console.Out);
+    return;
+}
+
+if (initializeBucketOnly)
+{
+    await AuditBucket.EnsureAsync(
+        host.Services.GetRequiredService<IAmazonS3>(),
+        host.Services.GetRequiredService<IOptions<AuditS3Options>>().Value,
+        createIfMissing: true,
+        host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("AuditBucketInitializer"),
+        CancellationToken.None
+    );
     return;
 }
 

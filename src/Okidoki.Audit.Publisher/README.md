@@ -1,54 +1,59 @@
-# Okidoki audit publisher
+# Okidoki Audit Publisher
 
-Regionalny worker pobiera wpisy z SQL `AuditOutbox`, publikuje skompresowane
-obiekty `JSONL.gz` do prywatnego bucketu S3/R2, a po potwierdzeniu uploadu usuwa
-rekordy outboxa. API nie łączy się z bucketem.
+The regional worker reads entries from the SQL `AuditOutbox`, publishes
+compressed `JSONL.gz` objects to a private S3/R2 bucket, and deletes outbox rows
+only after the upload is acknowledged. The API does not connect to the archive
+bucket.
 
-## Przepływ
+## Flow
 
 ```mermaid
 flowchart LR
-    Client[Klient] --> API[Okidoki.Api]
-    API -->|atomowo dla success| Outbox[(SQL AuditOutbox)]
-    API -->|osobna transakcja dla failed/denied| Outbox
+    Client[Client] --> API[Okidoki.Api]
+    API -->|same transaction for success| Outbox[(SQL AuditOutbox)]
+    API -->|separate transaction for failed/denied| Outbox
 
     Publisher[Okidoki.Audit.Publisher]
-    Outbox -->|claim i lease| Publisher
-    Publisher -->|JSONL.gz z tym samym BatchId| S3[(Regionalny S3/R2)]
-    Publisher -->|delete po potwierdzonym PUT| Outbox
-    Publisher -->|lifecycle 90 dni| S3
-    Investigator[Narzędzie query] -->|List/Get bez SQL| S3
+    Outbox -->|claim and lease| Publisher
+    Publisher -->|JSONL.gz with stable BatchId| S3[(Regional S3/R2)]
+    Publisher -->|delete after confirmed PUT| Outbox
+    Publisher -->|90-day lifecycle| S3
+    Investigator[Query command] -->|List/Get without SQL| S3
 ```
 
-API potrzebuje tylko `ConnectionStrings:AppDb`; nie zna endpointu bucketu i nie
-czeka na upload. Publisher potrzebuje jednocześnie SQL i regionalnego S3/R2:
+The API needs `ConnectionStrings:AppDb`; it does not know the bucket endpoint
+and does not wait for archive uploads. The publisher needs both SQL and regional
+S3/R2 access.
 
-| Proces | SQL | S3/R2 |
+| Process | SQL | S3/R2 |
 | --- | --- | --- |
-| API | zapis `AuditOutbox` w transakcji komendy | nie używa |
-| Publisher | odczyt, claim, lease, retry i usunięcie po uploadzie | upload, startup access check i lifecycle |
-| Polecenie `query` | nie używa | listowanie i odczyt obiektów |
+| API | writes `AuditOutbox` with the command transaction | not used |
+| Publisher | reads, claims, leases, retries, and deletes published rows | uploads, startup access checks, and lifecycle configuration |
+| `query` command | not used | lists and reads archive objects |
 
-## Startup publishera
+## Publisher startup
 
-Startup odbywa się przed uruchomieniem pętli claim:
+Startup completes before the claim loop begins:
 
-1. DataAnnotations i walidatory `IOptions` sprawdzają wymagane pola i zakresy.
-2. `AuditPublisherInitializer` wykonuje `HeadBucket`, żeby sprawdzić endpoint,
-   poświadczenia, nazwę bucketu i rzeczywisty dostęp.
-3. Ten sam initializer sprawdza połączenie z SQL oraz możliwość odczytu tabeli
-   `AuditOutbox`.
-4. Installer lifecycle ustawia regionalny prefix i 90-dniową retencję.
-5. Dopiero po wszystkich krokach host uruchamia `AuditOutboxWorker`.
+1. Data annotations and `IOptions` validators check required fields and ranges.
+2. `AuditPublisherInitializer` uses `HeadBucket` to verify the endpoint,
+   credentials, bucket name, and effective access.
+3. The same initializer verifies SQL connectivity and access to the
+   `AuditOutbox` table.
+4. The lifecycle installer configures the regional prefix with 90-day
+   retention.
+5. Only after every prerequisite succeeds does the host start
+   `AuditOutboxWorker`.
 
-Jeżeli którykolwiek krok nie powiedzie się, host nie zaczyna claimować batchy.
-To odróżnia błąd wdrożenia od błędu pojedynczego batcha. `PublishAsync` nadal
-sprawdza pusty batch, zgodność środowiska/regionu pomiędzy zdarzeniami i wersję
-schematu, ale nie powtarza sprawdzania globalnej konfiguracji procesu.
+If any startup dependency fails, the host does not claim batches. This
+distinguishes a deployment/configuration failure from a failure of an
+individual batch. `PublishAsync` still validates an empty batch, environment
+and region consistency across events, and the schema version, but it does not
+repeat process-wide startup checks.
 
-## Konfiguracja
+## Configuration
 
-Wymagane ustawienia:
+Required settings:
 
 ```text
 ConnectionStrings:AppDb
@@ -60,7 +65,10 @@ Audit:S3:AccessKeyId
 Audit:S3:SecretAccessKey
 ```
 
-Opcjonalne ustawienia:
+`ConnectionStrings:AppDb` is required for the hosted publisher but not for
+`query` or `init-bucket`.
+
+Optional settings:
 
 ```text
 Audit:S3:AuthenticationRegion=auto
@@ -71,68 +79,70 @@ Audit:Publisher:IdleDelaySeconds=5
 Audit:Publisher:MaxAttempts=10
 ```
 
-Bucket musi być dedykowany logom audytowym. Przy starcie worker zastępuje jego
-konfigurację lifecycle jedną regułą dla swojego prefixu regionalnego. Reguła
-usuwa obiekty bieżące i wersje niebieżące po 90 dniach, domyślnie. Fizyczne
-usunięcie może następować z opóźnieniem gwarantowanym przez providera.
+The bucket must be dedicated to audit logs. At startup the worker replaces the
+bucket lifecycle configuration with one rule for its regional prefix. The rule
+expires current and noncurrent objects after 90 days by default; physical
+deletion can occur later under the provider's SLA.
 
-Sekrety przekazuj przez konfigurację środowiska udostępnianą przez platformę
-wdrożeniową; nie zapisuj ich w repozytorium.
+Pass secrets through the deployment platform's environment or secret store.
+Do not commit credentials.
 
-## Uprawnienia
+## Permissions
 
-Minimum publishera:
+The publisher requires:
 
-- SQL: `SELECT`, `UPDATE` pól lease i `DELETE` opublikowanych rekordów;
-- S3/R2: `ListBucket` używane przez `HeadBucket`, `PutObject` oraz
-  `PutLifecycleConfiguration`;
-- operacyjnie warto dodać uprawnienie do odczytu lifecycle, jeśli provider
-  wymaga go przy diagnostyce.
+- SQL `SELECT`, lease-field `UPDATE`, and deletion of published outbox rows.
+- S3/R2 `ListBucket` for the bucket check, `PutObject`, and
+  `PutLifecycleConfiguration`.
+- Lifecycle read permission can be useful for provider-specific diagnostics.
 
-Polecenie `query` potrzebuje `ListObjectsV2` i `GetObject`; nie potrzebuje SQL,
-`PutObject` ani uprawnień do lifecycle.
+The `query` command requires `ListObjectsV2` and `GetObject`; it does not need
+SQL, `PutObject`, or lifecycle permissions.
 
-## Uruchomienie
+## Run the worker
 
 ```shell
 dotnet run --project src/Okidoki.Audit.Publisher
 ```
 
-Każdy region korzysta z oddzielnej wartości `Audit:Region`, endpointu i bucketu.
-W jednym regionie można uruchomić wiele replik workera; SQL lease i aplikacyjny
-lock serializują claim batchy. Każdy batch ma stabilny `BatchId`, a ponowny
-upload używa tego samego klucza obiektu.
+Each region must use a different `Audit:Region`, endpoint, and bucket. Multiple
+workers may serve one region: the SQL lease and application lock serialize batch
+claims. Every batch has a stable `BatchId`, and a retry uploads to the same
+object key.
 
-## Regiony i wiele instancji
+For operator commands, bucket setup, and the project-wide runbook, see
+[instructions.md](../../instructions.md).
 
-Każde wywołanie API zapisuje `Environment`, `Region`, `InstanceId` oraz wpis
-audytowy w envelope outboxa. Przy współdzielonym SQL worker regionu `eu-west`
-claimuje wyłącznie rekordy z `eu-west`; nie widzi rekordów `us-east`. Każdy
-region używa własnego, dedykowanego bucketa. Jest to wymagane, ponieważ
-`PutLifecycleConfiguration` zastępuje konfigurację lifecycle w buckecie, a nie
-dopisuje do niej niezależnej reguły.
+## Regions and multiple instances
 
-Wiele workerów dla tego samego regionu jest bezpieczne, ponieważ aplikacyjny
-lock SQL oraz lease ograniczają równoczesny claim. Po crashu:
+Each API call stores `Environment`, `Region`, `InstanceId`, and the audit event
+in the outbox envelope. With shared SQL, a worker for `eu-west` claims only
+`eu-west` records and cannot claim `us-east` records. Each region needs its own
+dedicated bucket because `PutLifecycleConfiguration` replaces the bucket
+configuration rather than adding an isolated regional rule.
 
-- przed uploadem batch zostaje ponowiony po wygaśnięciu lease;
-- po uploadzie, ale przed acknowledgement, ten sam `BatchId` powoduje ponowny
-  `PUT` na ten sam klucz;
-- po acknowledgement outbox już nie zawiera opublikowanego batcha.
+Several workers for the same region are safe:
 
-Trwale błędne payloady są kwarantannowane pojedynczo. Również batch, który
-przekroczy `Audit:Publisher:MaxAttempts`, zostaje wyłączony z ponownych prób,
-aby nie blokował nowszych wpisów regionu. Licznik
-`okidoki.audit.outbox.quarantined` wymaga alertu operacyjnego i ręcznej
-interwencji; quarantine jest jawny i nie oznacza usunięcia wpisu.
+- A crash before upload leaves the batch eligible for retry after the lease
+  expires.
+- A crash after upload but before acknowledgement causes another `PUT` to the
+  same key.
+- After acknowledgement, the outbox no longer contains the published batch.
 
-Zapis outcome’ów innych niż `Succeeded` nie korzysta z tokenu anulowania
-żądania HTTP. Ma własny limit czasu i może zostać przerwany przez shutdown
-procesu, dzięki czemu rozłączenie klienta nie usuwa wpisu `Denied` lub `Failed`.
+Unparseable payloads are quarantined individually. A batch exceeding
+`Audit:Publisher:MaxAttempts` is also excluded from further retries so it does
+not block newer regional entries. The
+`okidoki.audit.outbox.quarantined` metric requires an operational alert and
+manual investigation; quarantine does not delete the evidence.
 
-## Odczyt archiwum
+Non-`Succeeded` outcomes do not use the HTTP request cancellation token for
+their audit write. They have a separate timeout and can be interrupted by
+process shutdown, which prevents a disconnected client from erasing `Denied`
+or `Failed` evidence.
 
-Worker ma tryb zapytania dla okresowego śledztwa:
+## Query the archive
+
+The worker provides an investigation query mode:
 
 ```shell
 dotnet run --project src/Okidoki.Audit.Publisher -- query \
@@ -141,21 +151,22 @@ dotnet run --project src/Okidoki.Audit.Publisher -- query \
   --action guild.member.kick
 ```
 
-Dostępne filtry: `--actor-id`, `--action`, `--target-kind`, `--target-id`,
-`--outcome`, `--from`, `--to`, `--before-id` i `--limit`. Wyniki są emitowane
-jako JSON Lines, od najnowszych. Dla widoku wielu regionów uruchom polecenie
-osobno na konfiguracji każdego regionu i scal wyniki po stronie narzędzia.
+Available filters are `--actor-id`, `--action`, `--target-kind`, `--target-id`,
+`--outcome`, `--from`, `--to`, `--before-id`, and `--limit`. Results are JSON
+Lines in newest-first order. To obtain a cross-region view, run the command for
+each regional configuration and merge the results outside the publisher.
 
-Tryb zapytania skanuje archiwum prefixu i jest przeznaczony do śledztw, nie do
-częstych zapytań z interfejsu użytkownika.
+Query mode scans the archive prefix and is intended for investigations rather
+than frequent interactive API requests.
 
-## Obsługa awarii
+## Failure handling
 
-- Retry używa exponential backoff i jittera.
-- Batch opuszcza outbox dopiero po potwierdzonym uploadzie.
-- Crash po uploadzie przed potwierdzeniem powoduje ponowny upload tego samego
-  klucza.
-- Crash po claimie powoduje ponowne przyjęcie batcha po wygaśnięciu lease.
-- `okidoki.audit.outbox.pending`, `okidoki.audit.outbox.oldest_age_seconds` i
-  `okidoki.audit.outbox.quarantined` oraz liczniki prób/błędów są przeznaczone
-  do monitoringu.
+- Retries use exponential backoff and jitter.
+- A batch leaves the outbox only after a confirmed upload.
+- A crash after upload but before acknowledgement retries the same key.
+- A crash after claim allows another worker to claim the batch after lease
+  expiry.
+- `okidoki.audit.outbox.pending`,
+  `okidoki.audit.outbox.oldest_age_seconds`,
+  `okidoki.audit.outbox.quarantined`, and attempt/error counters support
+  monitoring.

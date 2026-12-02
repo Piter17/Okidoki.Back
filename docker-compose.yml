@@ -1,6 +1,7 @@
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD}"
@@ -10,6 +11,16 @@ services:
     memswap_limit: 1536m
     ports:
       - "1433:1433"
+    volumes:
+      - sql-data:/var/opt/mssql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
 
   redis:
     image: redis:7-alpine
@@ -41,3 +52,74 @@ services:
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
     ports:
       - "9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.33.0
+    command: azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --location /data --skipApiVersionCheck
+    ports:
+      - "10000:10000"
+      - "10001:10001"
+      - "10002:10002"
+    volumes:
+      - azurite-data:/data
+
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set in .env}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env}"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+
+  minio-init:
+    build:
+      context: .
+      dockerfile: src/Okidoki.Audit.Publisher/Dockerfile
+    command: ["init-bucket"]
+    depends_on:
+      minio:
+        condition: service_started
+    environment:
+      DOTNET_ENVIRONMENT: Development
+      Audit__Environment: development
+      Audit__Region: local
+      Audit__S3__ServiceUrl: http://minio:9000
+      Audit__S3__BucketName: "${MINIO_AUDIT_BUCKET:?MINIO_AUDIT_BUCKET must be set in .env}"
+      Audit__S3__AccessKeyId: "${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set in .env}"
+      Audit__S3__SecretAccessKey: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env}"
+      Audit__S3__AuthenticationRegion: us-east-1
+    restart: "on-failure:30"
+
+  audit-publisher:
+    build:
+      context: .
+      dockerfile: src/Okidoki.Audit.Publisher/Dockerfile
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      DOTNET_ENVIRONMENT: Development
+      ConnectionStrings__AppDb: "Server=sqlserver,1433;Database=Okidoki;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;MultipleActiveResultSets=true"
+      Audit__Environment: development
+      Audit__Region: local
+      Audit__S3__ServiceUrl: http://minio:9000
+      Audit__S3__BucketName: "${MINIO_AUDIT_BUCKET:?MINIO_AUDIT_BUCKET must be set in .env}"
+      Audit__S3__AccessKeyId: "${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set in .env}"
+      Audit__S3__SecretAccessKey: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env}"
+      Audit__S3__AuthenticationRegion: us-east-1
+      Audit__S3__RetentionDays: "90"
+    restart: unless-stopped
+
+volumes:
+  sql-data:
+  kafka-data:
+  azurite-data:
+  minio-data:
