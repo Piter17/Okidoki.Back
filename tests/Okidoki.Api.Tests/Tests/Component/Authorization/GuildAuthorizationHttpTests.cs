@@ -3,7 +3,6 @@ using System.Net;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
-
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
@@ -15,15 +14,15 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Okidoki.Api.Extensions;
 using Okidoki.Api.Tests.Tests.Unit.Guilds;
-using Okidoki.App.Configuration;
 using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Interfaces.Services.RealTime;
 using Okidoki.App.Services;
-using Okidoki.Domain.Authorization;
-using Okidoki.Domain.Entities;
 using Okidoki.Client.Model;
+using Okidoki.Domain.Authorization;
 using Okidoki.Infrastructure.RealTime;
+using AuditLogEntry = Okidoki.Domain.Entities.AuditLogEntry;
+using AuditLogOutcome = Okidoki.Domain.Entities.AuditLogOutcome;
 
 namespace Okidoki.Api.Tests.Tests.Component.Authorization;
 
@@ -34,7 +33,10 @@ public sealed class GuildAuthorizationHttpTests
     {
         var source = new AuthorizationSource();
         var audit = new InMemoryAuditLogWriter();
-        var repository = DispatchProxy.Create<IGuildRepository, GuildCommandPipelineTests.GuildRepositoryProxy>();
+        var repository = DispatchProxy.Create<
+            IGuildRepository,
+            GuildCommandPipelineTests.GuildRepositoryProxy
+        >();
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Production");
@@ -51,23 +53,33 @@ public sealed class GuildAuthorizationHttpTests
                 services.RemoveAll<IGuildRepository>();
                 services.AddSingleton(repository);
                 services.RemoveAll<IGuildAuthorizationService>();
-                services.AddSingleton<IGuildAuthorizationService>(new GuildAuthorizationService(source, source));
+                services.AddSingleton<IGuildAuthorizationService>(
+                    new GuildAuthorizationService(source, source)
+                );
                 services.RemoveAll<IAuditLogWriter>();
                 services.AddSingleton<IAuditLogWriter>(audit);
                 services.RemoveAll<IUserPresence>();
                 services.AddSingleton<IUserPresence, InMemoryUserPresence>();
                 services.RemoveAll<IRealTimeNotifier>();
                 services.AddSingleton(
-                    DispatchProxy.Create<IRealTimeNotifier,
-                        GuildCommandPipelineTests.NotifierProxy>());
-                services.AddAuthentication(options =>
-                {
-                    options.DefaultAuthenticateScheme = "test";
-                    options.DefaultChallengeScheme = "test";
-                }).AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("test", _ => { });
+                    DispatchProxy.Create<
+                        IRealTimeNotifier,
+                        GuildCommandPipelineTests.NotifierProxy
+                    >()
+                );
+                services
+                    .AddAuthentication(options =>
+                    {
+                        options.DefaultAuthenticateScheme = "test";
+                        options.DefaultChallengeScheme = "test";
+                    })
+                    .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("test", _ =>
+                    { });
                 services.PostConfigure<AuthorizationOptions>(options =>
                 {
-                    options.DefaultPolicy = new AuthorizationPolicyBuilder("test").RequireAuthenticatedUser().Build();
+                    options.DefaultPolicy = new AuthorizationPolicyBuilder("test")
+                        .RequireAuthenticatedUser()
+                        .Build();
                     options.FallbackPolicy = options.DefaultPolicy;
                 });
             });
@@ -98,13 +110,14 @@ public sealed class GuildAuthorizationHttpTests
             token
         );
         allowedUpdate.StatusCode.Should().Be(HttpStatusCode.OK);
-        audit.Entries.Where(x => x.Action == "guild.profile.rename").Select(x => x.Outcome)
-            .Should().Equal(AuditLogOutcome.Denied, AuditLogOutcome.Succeeded);
+        audit
+            .Entries.Where(x => x.Action == "guild.profile.rename")
+            .Select(x => x.Outcome)
+            .Should()
+            .Equal(AuditLogOutcome.Denied, AuditLogOutcome.Succeeded);
 
-        using var anonymousApi = ApiClientSession.Create(
-            factory,
-            configureHttpClient: builder =>
-                builder.AddHttpMessageHandler(() => new AddTestHeaderHandler())
+        using var anonymousApi = ApiClientSession.Create(factory, configureHttpClient: builder =>
+            builder.AddHttpMessageHandler(() => new AddTestHeaderHandler())
         );
         var anonymous = await anonymousApi.Guilds.GetGuildByIdAsync(5, token);
         anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -142,7 +155,11 @@ public sealed class GuildAuthorizationHttpTests
         public GuildAuthorizationData? Data { get; set; }
         public bool Fail { get; set; }
 
-        public Task<GuildAuthorizationData?> GetAsync(long userId, long guildId, CancellationToken cancellationToken = default)
+        public Task<GuildAuthorizationData?> GetAsync(
+            long userId,
+            long guildId,
+            CancellationToken cancellationToken = default
+        )
         {
             if (Fail)
                 throw new InvalidOperationException("Authorization unavailable");
@@ -150,13 +167,16 @@ public sealed class GuildAuthorizationHttpTests
         }
 
         public Task<IReadOnlyDictionary<long, GuildAuthorizationData>> GetGuildMembersAsync(
-            long guildId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            long guildId,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
     }
 
     public sealed class TestAuthenticationHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
-        UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+        UrlEncoder encoder
+    ) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
@@ -169,3 +189,4 @@ public sealed class GuildAuthorizationHttpTests
         }
     }
 }
+

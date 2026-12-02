@@ -15,6 +15,8 @@ using Okidoki.Domain.Authorization;
 using Okidoki.Domain.Entities;
 using Okidoki.Infrastructure.Data;
 using AnonymousRegisterPolicy = Okidoki.Api.Configuration.AnonymousRegister;
+using AuditLogEntry = Okidoki.Domain.Entities.AuditLogEntry;
+using AuditLogOutcome = Okidoki.Domain.Entities.AuditLogOutcome;
 
 namespace Okidoki.Api.Tests.Tests.Integration.Authentication;
 
