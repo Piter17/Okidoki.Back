@@ -11,7 +11,7 @@ public sealed class RedisUserPresenceOptions
     {
         if (LeaseDuration <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(LeaseDuration));
-        if (HeartbeatInterval <= TimeSpan.Zero)
+        if (HeartbeatInterval <= TimeSpan.Zero || HeartbeatInterval >= LeaseDuration)
             throw new ArgumentOutOfRangeException(nameof(HeartbeatInterval));
         if (SweepInterval <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(SweepInterval));

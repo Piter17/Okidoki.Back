@@ -14,11 +14,10 @@ public sealed class FriendEventHandler(IRealTimeNotifier notifier)
     public Task HandleAsync(FriendRequestRevokedEvent message, CancellationToken cancellationToken = default)
         => notifier.FriendRequestRevokedAsync(message.TargetId, message.SenderId, cancellationToken);
 
-    public Task HandleAsync(FriendshipCreatedEvent message, CancellationToken cancellationToken = default)
+    public async Task HandleAsync(FriendshipCreatedEvent message, CancellationToken cancellationToken = default)
     {
         var relation = message.Relation;
-        return Task.WhenAll(
-            notifier.FriendAddedAsync(relation.UserAId, relation.UserB, relation.CreatedAt, cancellationToken),
-            notifier.FriendAddedAsync(relation.UserBId, relation.UserA, relation.CreatedAt, cancellationToken));
+        await notifier.FriendAddedAsync(relation.UserAId, relation.UserB, relation.CreatedAt, cancellationToken);
+        await notifier.FriendAddedAsync(relation.UserBId, relation.UserA, relation.CreatedAt, cancellationToken);
     }
 }

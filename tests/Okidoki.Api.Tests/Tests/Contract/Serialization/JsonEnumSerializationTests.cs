@@ -21,6 +21,23 @@ public sealed class JsonEnumSerializationTests
             .Should().Be(TestPermissions.Read | TestPermissions.Write);
     }
 
+    [Theory]
+    [InlineData("\"Read\"")]
+    [InlineData("true")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    public void FlagsEnumsRejectNonNumericTokens(string json)
+    {
+        var options = new JsonSerializerOptions();
+        options.Converters.Add(new FlagsToLongConverter());
+
+        var signed = () => JsonSerializer.Deserialize<TestPermissions>(json, options);
+        var unsigned = () => JsonSerializer.Deserialize<UnsignedPermissions>(json, options);
+        signed.Should().Throw<JsonException>();
+        unsigned.Should().Throw<JsonException>();
+    }
+
     [Flags]
     private enum TestPermissions
     {
@@ -31,5 +48,11 @@ public sealed class JsonEnumSerializationTests
     private enum TestState
     {
         Ready,
+    }
+
+    [Flags]
+    private enum UnsignedPermissions : ulong
+    {
+        Read = 1,
     }
 }

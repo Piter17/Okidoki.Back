@@ -21,6 +21,9 @@ public sealed class FlagsToLongConverter : JsonConverterFactory
 
         public override TEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
+            if (reader.TokenType != JsonTokenType.Number)
+                throw new JsonException("Expected a numeric value for a flags enum.");
+
             object value = IsUnsigned ? reader.GetUInt64() : reader.GetInt64();
             return (TEnum)Enum.ToObject(typeof(TEnum), value);
         }

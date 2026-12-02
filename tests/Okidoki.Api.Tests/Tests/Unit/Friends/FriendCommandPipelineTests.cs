@@ -6,7 +6,9 @@ using LiteBus.Extensions.Microsoft.DependencyInjection;
 using LiteBus.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Okidoki.App.Exceptions;
+using Okidoki.App.Handlers.Events.Friend;
 using Okidoki.App.Infrastructure.Commands.Friend;
+using Okidoki.App.Infrastructure.Events;
 using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services;
 using Okidoki.App.Interfaces.Services.RealTime;
@@ -76,6 +78,30 @@ public sealed class FriendCommandPipelineTests
         fixture.Repository.Requests.Should().OnlyContain(x => x.State == InvitationState.Accepted);
         (await fixture.Commands.SendAsync(new AcceptFriendRequestCommand(20), token)).Should().BeFalse();
         fixture.Notifier.Calls.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task FriendshipNotificationsAreSentSequentially()
+    {
+        var notifier = DispatchProxy.Create<IRealTimeNotifier, NotifierProxy>();
+        var proxy = (NotifierProxy)notifier;
+        var firstNotification = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        proxy.FirstNotification = firstNotification.Task;
+        var relation = new FriendRelation
+        {
+            UserAId = 10,
+            UserBId = 20,
+            UserA = new User { Id = 10 },
+            UserB = new User { Id = 20 },
+        };
+
+        var handling = new FriendEventHandler(notifier).HandleAsync(
+            new FriendshipCreatedEvent(relation), TestContext.Current.CancellationToken);
+
+        proxy.Calls.Should().Equal(("FriendAddedAsync", 10L, 20L));
+        firstNotification.SetResult();
+        await handling;
+        proxy.Calls.Should().Equal(("FriendAddedAsync", 10L, 20L), ("FriendAddedAsync", 20L, 10L));
     }
 
     [Fact]
@@ -192,6 +218,7 @@ public sealed class FriendCommandPipelineTests
     public class NotifierProxy : DispatchProxy
     {
         public List<(string Event, long Recipient, long OtherUser)> Calls { get; } = [];
+        public Task? FirstNotification { get; set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             var name = method?.Name ?? throw new InvalidOperationException("Missing notifier method.");
@@ -203,7 +230,7 @@ public sealed class FriendCommandPipelineTests
                 _ => throw new NotSupportedException(name),
             };
             Calls.Add((name, (long)args![0]!, other));
-            return Task.CompletedTask;
+            return Calls.Count == 1 && FirstNotification is not null ? FirstNotification : Task.CompletedTask;
         }
     }
 
