@@ -1,15 +1,14 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OPENAPI_FILE="Okidoki.Api.json"
 CONFIG_FILE="config.json"
-OUTPUT_DIR="Okidoki.Client"
 
-# rm -f $OPENAPI_FILE
-rm -rf $OUTPUT_DIR
-
+cd "$SCRIPT_DIR"
 dotnet build ../src/Okidoki.Api/Okidoki.Api.csproj -c Debug --tl:off
+
+rm -rf ./Okidoki.Client
 
 docker run --rm \
   --user "$(id -u):$(id -g)" \
@@ -18,5 +17,5 @@ docker run --rm \
   generate \
     -i /local/$OPENAPI_FILE \
     -g csharp \
-    -o /local/$OUTPUT_DIR \
+    -o /local/Okidoki.Client \
     -c /local/$CONFIG_FILE

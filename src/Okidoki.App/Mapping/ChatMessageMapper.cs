@@ -10,7 +10,7 @@ public static class ChatMessageMapper
         return new ChatMessageDto
         {
             Id = entity.Id,
-            GuildChannelId = entity.GuildChannelId,
+            GuildChannelId = entity.ChannelId,
             SenderId = entity.SenderId,
             Content = entity.Content,
             SendTime = entity.SendTime,

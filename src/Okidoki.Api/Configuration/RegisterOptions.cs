@@ -2,11 +2,6 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Okidoki.Api.Configuration;
 
-public class AnonymousRegisterOptions
-{
-    public AnonymousRegister AnonymousRegister {get; init;}
-}
-
 public enum AnonymousRegister{
     Deny,
     AllowOnInvite,

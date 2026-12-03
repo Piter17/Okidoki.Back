@@ -30,6 +30,19 @@ public sealed class AzureBlobImageStorageService(
 
     public async Task DeleteAsync(string resourceName, CancellationToken cancellationToken = default)
     {
+        if (Uri.TryCreate(resourceName, UriKind.Absolute, out var resourceUri))
+        {
+            var baseUri = blobServiceClient.Uri;
+            var basePath = baseUri.AbsolutePath.TrimEnd('/') + "/";
+            if (resourceUri.Scheme != baseUri.Scheme || resourceUri.Authority != baseUri.Authority
+                || !string.IsNullOrEmpty(resourceUri.UserInfo) || !string.IsNullOrEmpty(resourceUri.Query)
+                || !string.IsNullOrEmpty(resourceUri.Fragment)
+                || !resourceUri.AbsolutePath.StartsWith(basePath, StringComparison.Ordinal))
+                throw new ArgumentException("Resource URL must belong to the configured Blob Storage account.", nameof(resourceName));
+
+            resourceName = Uri.UnescapeDataString(resourceUri.AbsolutePath[basePath.Length..]);
+        }
+
         var separatorIndex = resourceName.IndexOf('/');
         if (separatorIndex <= 0 || separatorIndex == resourceName.Length - 1)
         {

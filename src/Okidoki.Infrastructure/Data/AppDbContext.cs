@@ -1,10 +1,15 @@
+using IdGen;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Okidoki.Domain.Entities;
+using Okidoki.Infrastructure.Audit;
+using Okidoki.Infrastructure.Extensions;
+using Okidoki.Kafka.Outbox;
 
 namespace Okidoki.Infrastructure.Data;
 
-public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<Identity, ApplicationRole, long>(options)
+public class AppDbContext(DbContextOptions<AppDbContext> options)
+    : IdentityDbContext<Identity, ApplicationRole, long>(options)
 {
     public DbSet<User> Accounts { get; set; } = default!;
     public DbSet<FriendRequest> FriendRequests { get; set; } = default!;
@@ -17,11 +22,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<GuildMembership> GuildUsers { get; set; } = default!;
     public DbSet<ChatMessage> ChatMessages { get; set; } = default!;
     public DbSet<GuildInvitation> GuildInvitations { get; set; } = default!;
-    public DbSet<GuildEventLog> GuildEventLogs { get; set; } = default!;
+    public DbSet<GuildAuthorizationOutboxMessage> GuildAuthorizationOutbox { get; set; } = default!;
+    public DbSet<AuditOutboxMessage> AuditOutbox { get; set; } = default!;
+    public DbSet<KafkaOutboxMessage> KafkaOutbox { get; set; } = default!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.ApplyConfiguration(new AuditOutboxMessageConfiguration());
+        modelBuilder.ApplyConfiguration(new KafkaOutboxMessageConfiguration());
 
         modelBuilder.Entity<Identity>(b =>
         {
@@ -48,7 +58,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
 
-            entity.HasOne(x => x.Owner)
+            entity
+                .HasOne(x => x.Owner)
                 .WithMany(u => u.OwnedGuilds)
                 .HasForeignKey(x => x.OwnerId)
                 .OnDelete(DeleteBehavior.Restrict);
@@ -59,8 +70,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.HasKey(x => x.Id);
             entity.HasAlternateKey(x => new { x.Id, x.GuildId });
             entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasIndex(x => x.GuildId);
+            entity
+                .HasIndex(x => new { x.GuildId, x.IsEveryone })
+                .HasFilter("[IsEveryone] = 1")
+                .IsUnique();
 
-            entity.HasOne(x => x.Guild)
+            entity
+                .HasOne(x => x.Guild)
                 .WithMany(g => g.Roles)
                 .HasForeignKey(x => x.GuildId)
                 .OnDelete(DeleteBehavior.Cascade);
@@ -72,69 +89,90 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.HasKey(x => new { x.UserId, x.GuildId });
         });
 
-        modelBuilder.Entity<GuildMembership>()
+        modelBuilder
+            .Entity<GuildMembership>()
             .HasOne(x => x.User)
             .WithMany(u => u.GuildMemberships)
             .HasForeignKey(x => x.UserId)
             .OnDelete(DeleteBehavior.Cascade);
 
-        modelBuilder.Entity<GuildMembership>()
+        modelBuilder
+            .Entity<GuildMembership>()
             .HasOne(x => x.Guild)
             .WithMany(g => g.GuildUsers)
             .HasForeignKey(x => x.GuildId)
             .OnDelete(DeleteBehavior.Cascade);
 
-        modelBuilder.Entity<GuildMembership>()
+        modelBuilder
+            .Entity<GuildMembership>()
             .HasMany(x => x.Roles)
             .WithMany(r => r.UsersMembership)
-            .UsingEntity<Dictionary<string, object>>("GuildMembershipRole",
-                j => j.HasOne<GuildRole>().WithMany()
-                    .HasForeignKey("RoleId", "GuildId")
-                    .HasPrincipalKey(x => new { x.Id, x.GuildId })
-                    .OnDelete(DeleteBehavior.Cascade),
-                j => j.HasOne<GuildMembership>().WithMany().HasForeignKey("UserId", "GuildId").OnDelete(DeleteBehavior.NoAction));
+            .UsingEntity<Dictionary<string, object>>(
+                "GuildMembershipRole",
+                j =>
+                    j.HasOne<GuildRole>()
+                        .WithMany()
+                        .HasForeignKey("RoleId", "GuildId")
+                        .HasPrincipalKey(x => new { x.Id, x.GuildId })
+                        .OnDelete(DeleteBehavior.Cascade),
+                j =>
+                    j.HasOne<GuildMembership>()
+                        .WithMany()
+                        .HasForeignKey("UserId", "GuildId")
+                        .OnDelete(DeleteBehavior.NoAction)
+            );
 
-        modelBuilder.Entity<GuildEventLog>(entity =>
-        {
-            entity.HasKey(x => x.Id);
-            entity.Property(x => x.Id).ValueGeneratedNever();
+        // modelBuilder.Entity<GuildEvent>(entity =>
+        // {
+        //     entity.HasDiscriminator<GuildEventType>("EventType")
+        //         .RegisterAll();
 
-            entity.HasOne(x => x.Guild)
-                .WithMany(x => x.EventLogs)
-                .HasForeignKey(x => x.GuildId)
-                .OnDelete(DeleteBehavior.Cascade);
+        //     entity.HasKey(x => x.Id);
+        //     entity.Property(x => x.Id).ValueGeneratedNever();
 
-            entity.HasOne(x => x.CreatedBy)
-                .WithMany()
-                .HasForeignKey(x => x.CreatedById)
-                .OnDelete(DeleteBehavior.Restrict);
-        });
+        //     entity.HasOne(x => x.Guild)
+        //         .WithMany(x => x.EventLogs)
+        //         .HasForeignKey(x => x.GuildId)
+        //         .OnDelete(DeleteBehavior.Restrict);
 
-        modelBuilder.Entity<FriendRelation>()
+        //     entity.HasIndex(x => x.Timestamp);
+        //     entity.HasIndex(x => x.ActorId);
+
+        //     entity.HasOne(x => x.Actor)
+        //         .WithMany()
+        //         .HasForeignKey(x => x.ActorId)
+        //         .OnDelete(DeleteBehavior.Restrict);
+        // });
+
+        modelBuilder
+            .Entity<FriendRelation>()
             .HasKey(x => new { x.UserAId, x.UserBId });
 
-        modelBuilder.Entity<FriendRelation>()
+        modelBuilder
+            .Entity<FriendRelation>()
             .HasOne(x => x.UserA)
             .WithMany(u => u.FriendsAsUserA)
             .HasForeignKey(x => x.UserAId)
             .OnDelete(DeleteBehavior.NoAction);
 
-        modelBuilder.Entity<FriendRelation>()
+        modelBuilder
+            .Entity<FriendRelation>()
             .HasOne(x => x.UserB)
             .WithMany(u => u.FriendsAsUserB)
             .HasForeignKey(x => x.UserBId)
             .OnDelete(DeleteBehavior.NoAction);
 
-        modelBuilder.Entity<FriendRequest>()
-            .HasKey(x => new { x.SenderId, x.TargetId });
+        modelBuilder.Entity<FriendRequest>().HasKey(x => new { x.SenderId, x.TargetId });
 
-        modelBuilder.Entity<FriendRequest>()
+        modelBuilder
+            .Entity<FriendRequest>()
             .HasOne(x => x.Sender)
             .WithMany(u => u.FriendRequests)
             .HasForeignKey(x => x.SenderId)
             .OnDelete(DeleteBehavior.NoAction);
 
-        modelBuilder.Entity<FriendRequest>()
+        modelBuilder
+            .Entity<FriendRequest>()
             .HasOne(x => x.Target)
             .WithMany(u => u.FriendInvitations)
             .HasForeignKey(x => x.TargetId)

@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Okidoki.App.Interfaces.Repositories;
-using Okidoki.App.Services;
 using Okidoki.Domain.Entities;
 using Okidoki.Infrastructure.Data;
 
@@ -11,63 +10,6 @@ public class UserRepository(AppDbContext context, ClaimsPrincipal claims, Random
 {
     public IQueryable<User> CurrentUser =>
         context.Accounts.Where(x => x.Id == GetCurrentUserId());
-
-    private async Task<HashSet<UserCacheEntry>> LoadCacheAsync(
-        long? userId,
-        CancellationToken cancellationToken)
-    {
-        var usersQuery = context.Accounts
-            .AsNoTracking()
-            .Select(x => new { x.Id, x.Username });
-
-        if (userId != null)
-        {
-            usersQuery = usersQuery.Where(x => x.Id == userId);
-        }
-
-        var users = await usersQuery.ToListAsync(cancellationToken);
-        var userIds = users.Select(x => x.Id).ToArray();
-        var memberships = await context.GuildUsers
-            .AsNoTracking()
-            .Where(x => userIds.Contains(x.UserId))
-            .Select(x => new { x.UserId, x.GuildId })
-            .ToListAsync(cancellationToken);
-        var relations = await context.FriendRelations
-            .AsNoTracking()
-            .Where(x => userIds.Contains(x.UserAId) || userIds.Contains(x.UserBId))
-            .Select(x => new { x.UserAId, x.UserBId })
-            .ToListAsync(cancellationToken);
-
-        var guildsByUser = memberships
-            .GroupBy(x => x.UserId)
-            .ToDictionary(x => x.Key, x => x.Select(y => y.GuildId).ToHashSet());
-        var friendsByUser = userIds.ToDictionary(x => x, _ => new HashSet<long>());
-        foreach (var relation in relations)
-        {
-            if (friendsByUser.TryGetValue(relation.UserAId, out var userAFriends))
-                userAFriends.Add(relation.UserBId);
-            if (friendsByUser.TryGetValue(relation.UserBId, out var userBFriends))
-                userBFriends.Add(relation.UserAId);
-        }
-
-        return users
-            .Select(x => new UserCacheEntry(
-                x.Id,
-                x.Username,
-                guildsByUser.GetValueOrDefault(x.Id, []),
-                friendsByUser[x.Id]))
-            .ToHashSet();
-    }
-
-    public Task<HashSet<UserCacheEntry>> GetCacheAsync(
-        CancellationToken cancellationToken = default)
-        => LoadCacheAsync(null, cancellationToken);
-
-
-    public async Task<UserCacheEntry> GetCacheAsync(
-        long userId,
-        CancellationToken cancellationToken = default)
-        => (await LoadCacheAsync(userId, cancellationToken)).Single();
 
     public async Task<string> GetFreeUserNameAsync(string profileName)
     {
@@ -101,6 +43,9 @@ public class UserRepository(AppDbContext context, ClaimsPrincipal claims, Random
     public Task<User?> GetUserAsync(long id, CancellationToken cancellationToken = default)
         => context.Accounts
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+    public Task<User?> GetByUsernameAsync(string username, CancellationToken cancellationToken = default)
+        => context.Accounts.FirstOrDefaultAsync(x => x.Username == username, cancellationToken);
 
 
     public async Task UpdateUserAsync(User user, CancellationToken cancellationToken = default)

@@ -1,0 +1,11 @@
+.git
+.vs
+.idea
+.env
+**/bin
+**/obj
+__blobstorage__
+Library
+openapi
+tests
+deploy
