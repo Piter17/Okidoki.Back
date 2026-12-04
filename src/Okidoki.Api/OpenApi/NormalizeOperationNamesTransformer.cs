@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
@@ -37,7 +36,7 @@ public class NormalizeOperationNamesTransformer : IOpenApiOperationTransformer
         return Task.CompletedTask;
     }
 
-    private string GetNewName(String[] splits, bool isRecurse = false) => splits switch
+    private string GetNewName(string[] splits, bool isRecurse = false) => splits switch
             {
                 [] => throw new Exception(),
                 [var controller] => isRecurse ? controller.SkipLastS() : controller,
@@ -48,5 +47,5 @@ public class NormalizeOperationNamesTransformer : IOpenApiOperationTransformer
                     ? GetNewName([controller, ..rest], true)
                     : last,
             };
-    private bool IsParam(String value) => value is ['{',..,'}'];
+    private bool IsParam(string value) => value is ['{',..,'}'];
 }

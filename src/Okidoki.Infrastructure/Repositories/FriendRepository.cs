@@ -7,44 +7,48 @@ namespace Okidoki.Infrastructure.Repositories;
 
 public class FriendRepository(AppDbContext context) : IFriendRepository
 {
-    public IQueryable<FriendRequest> RequestsForUser(long userId)
-        => context.FriendRequests
-            .Where(x => x.TargetId == userId || x.SenderId == userId)
-            .AsNoTracking();
-
-    public IQueryable<FriendRelation> FriendsForUser(long userId)
+    public Task<List<FriendRelation>> GetFriendsAsync(long userId, CancellationToken cancellationToken = default)
         => context.FriendRelations
             .Where(x => x.UserAId == userId || x.UserBId == userId)
-            .AsNoTracking();
-
-    public Task<FriendRequest?> GetRequestAsync(long senderId, long targetId, CancellationToken cancellationToken = default)
-        => context.FriendRequests
-            .FirstOrDefaultAsync(x => x.SenderId == senderId && x.TargetId == targetId, cancellationToken);
+            .Include(x => x.UserA)
+            .Include(x => x.UserB)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
 
     public Task<List<FriendRequest>> GetReceivedRequestsAsync(long userId, CancellationToken cancellationToken = default)
         => context.FriendRequests
-            .Where(x => x.TargetId == userId)
+            .Where(x => x.TargetId == userId && x.State == InvitationState.Sent)
             .Include(x => x.Sender)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
 
     public Task<List<FriendRequest>> GetSentRequestsAsync(long userId, CancellationToken cancellationToken = default)
         => context.FriendRequests
-            .Where(x => x.SenderId == userId)
+            .Where(x => x.SenderId == userId && x.State == InvitationState.Sent)
             .Include(x => x.Target)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
 
-    public Task UpdateRequestStateAsync(long senderId, long targetId, InvitationState state, CancellationToken cancellationToken = default)
+    public Task<bool> AreFriendsAsync(FriendPair pair, CancellationToken cancellationToken = default)
+        => context.FriendRelations.AnyAsync(
+            x => x.UserAId == pair.UserAId && x.UserBId == pair.UserBId, cancellationToken);
+
+    public async Task<FriendPairState> LoadPairAsync(FriendPair pair, CancellationToken cancellationToken = default)
     {
-        return context.FriendRequests
-            .Where(x => x.SenderId == senderId && x.TargetId == targetId)
-            .ExecuteUpdateAsync(x => x.SetProperty(request => request.State, state), cancellationToken);
+        var relation = await context.FriendRelations.SingleOrDefaultAsync(
+            x => x.UserAId == pair.UserAId && x.UserBId == pair.UserBId, cancellationToken);
+        var requests = await context.FriendRequests
+            .Where(x => (x.SenderId == pair.UserAId && x.TargetId == pair.UserBId)
+                || (x.SenderId == pair.UserBId && x.TargetId == pair.UserAId))
+            .Include(x => x.Sender)
+            .Include(x => x.Target)
+            .ToListAsync(cancellationToken);
+        return new(pair, relation, requests);
     }
 
+    public async Task AddRequestAsync(FriendRequest request, CancellationToken cancellationToken = default)
+        => await context.FriendRequests.AddAsync(request, cancellationToken);
+
     public async Task AddRelationAsync(FriendRelation relation, CancellationToken cancellationToken = default)
-    {
-        await context.FriendRelations.AddAsync(relation, cancellationToken);
-        await context.SaveChangesAsync(cancellationToken);
-    }
+        => await context.FriendRelations.AddAsync(relation, cancellationToken);
 }

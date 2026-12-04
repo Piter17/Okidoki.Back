@@ -1,10 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Okidoki.App.Interfaces.Services;
 
 namespace Okidoki.Api.Json;
 
-public sealed class CdnResourceAddSasConverter(IImageStorageSecureService imageStorageService) : JsonConverter<string>
+public sealed class CdnResourceAddSasConverter(IImageStorageSecureService imageStorageService, TimeSpan readLifetime) : JsonConverter<string>
 {
     public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
@@ -17,7 +16,7 @@ public sealed class CdnResourceAddSasConverter(IImageStorageSecureService imageS
 
     public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
     {
-        writer.WriteStringValue(imageStorageService.GetReadUri(value, TimeSpan.FromDays(90)).ToString());
+        writer.WriteStringValue(imageStorageService.GetReadUri(value, readLifetime).ToString());
     }
 }
 

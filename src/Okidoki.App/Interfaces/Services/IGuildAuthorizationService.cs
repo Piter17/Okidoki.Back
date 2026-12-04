@@ -7,6 +7,12 @@ public interface IGuildAuthorizationService
     Task EnsurePermissionAsync(
         long userId,
         long guildId,
-        Permissions permission,
+        GuildPermissions permission,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<long>> GetAuthorizedUsersAsync(
+        long guildId,
+        IReadOnlyCollection<long> userIds,
+        GuildPermissions permission,
         CancellationToken cancellationToken = default);
 }

@@ -4,11 +4,12 @@ namespace Okidoki.App.Interfaces.Repositories;
 
 public interface IFriendRepository
 {
-    IQueryable<FriendRequest> RequestsForUser(long userId);
-    IQueryable<FriendRelation> FriendsForUser(long userId);
-    Task<FriendRequest?> GetRequestAsync(long senderId, long targetId, CancellationToken cancellationToken = default);
+    Task<List<FriendRelation>> GetFriendsAsync(long userId, CancellationToken cancellationToken = default);
     Task<List<FriendRequest>> GetReceivedRequestsAsync(long userId, CancellationToken cancellationToken = default);
     Task<List<FriendRequest>> GetSentRequestsAsync(long userId, CancellationToken cancellationToken = default);
-    Task UpdateRequestStateAsync(long senderId, long targetId, InvitationState state, CancellationToken cancellationToken = default);
+    Task<bool> AreFriendsAsync(FriendPair pair, CancellationToken cancellationToken = default);
+    /// <summary>Loads tracked pair state. Mutations must run inside an IFriendPairTransaction.</summary>
+    Task<FriendPairState> LoadPairAsync(FriendPair pair, CancellationToken cancellationToken = default);
+    Task AddRequestAsync(FriendRequest request, CancellationToken cancellationToken = default);
     Task AddRelationAsync(FriendRelation relation, CancellationToken cancellationToken = default);
 }

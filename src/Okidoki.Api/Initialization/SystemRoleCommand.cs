@@ -17,10 +17,7 @@ public static class SystemRoleCommand
 {
     private const string SysOperatorRoleName = nameof(SystemRole.SysOperator);
 
-    public static async Task<int> RunAsync(
-        string[] args,
-        IConfiguration configuration
-    )
+    public static async Task<int> RunAsync(string[] args, IConfiguration configuration)
     {
         if (
             args.Length != 2
@@ -54,27 +51,19 @@ public static class SystemRoleCommand
                     "ConnectionStrings:AppDb must be configured."
                 );
             var environment = configuration["Audit:Environment"]
-                ?? throw new InvalidOperationException(
-                    "Audit:Environment must be configured."
-                );
+                ?? throw new InvalidOperationException("Audit:Environment must be configured.");
             var region = configuration["Audit:Region"]
-                ?? throw new InvalidOperationException(
-                    "Audit:Region must be configured."
-                );
+                ?? throw new InvalidOperationException("Audit:Region must be configured.");
             var instanceId = configuration.GetValue<int>("AppConfig:InstanceId");
 
             var services = new ServiceCollection();
             services.AddLogging();
-            services.AddDbContext<AppDbContext>(options =>
-                options.UseSqlServer(connectionString)
-            );
+            services.AddDbContext<AppDbContext>(options => options.UseSqlServer(connectionString));
             services
                 .AddIdentityCore<Identity>()
                 .AddRoles<ApplicationRole>()
                 .AddEntityFrameworkStores<AppDbContext>();
-            services.Configure<IdentityOptions>(
-                configuration.GetSection("Identity")
-            );
+            services.Configure<IdentityOptions>(configuration.GetSection("Identity"));
             services.AddIdGen(instanceId);
 
             await using var provider = services.BuildServiceProvider();
@@ -87,9 +76,7 @@ public static class SystemRoleCommand
             await using var transaction = await context.Database.BeginTransactionAsync(
                 cancellation.Token
             );
-            var user = await users.FindByIdAsync(
-                userId.ToString(CultureInfo.InvariantCulture)
-            );
+            var user = await users.FindByIdAsync(userId.ToString(CultureInfo.InvariantCulture));
             var isGrant = args[0] == "grant";
             if (user is null)
             {
@@ -111,10 +98,7 @@ public static class SystemRoleCommand
                 return 1;
             }
 
-            var isAdministrator = await users.IsInRoleAsync(
-                user,
-                SysOperatorRoleName
-            );
+            var isAdministrator = await users.IsInRoleAsync(user, SysOperatorRoleName);
             var changed = isGrant ? !isAdministrator : isAdministrator;
             if (changed)
             {
@@ -235,3 +219,4 @@ public static class SystemRoleCommand
         );
     }
 }
+

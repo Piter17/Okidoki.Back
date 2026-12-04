@@ -1,35 +1,91 @@
-using System.Collections.Concurrent;
 using Okidoki.App.Interfaces.Services.RealTime;
 
 namespace Okidoki.Infrastructure.RealTime;
 
 public class InMemoryUserPresence : IUserPresence
 {
-    readonly ConcurrentDictionary<long, HashSet<string>> _connections = new();
+    private readonly Dictionary<long, HashSet<string>> connections = [];
+    private readonly object sync = new();
 
-    public void Add(long userId, string connectionId)
+    public Task<bool> AddConnectionAsync(
+        long userId,
+        string connectionId,
+        CancellationToken cancellationToken = default)
     {
-        _connections.AddOrUpdate(userId, [connectionId], (k, v) => {
-            v.Add(connectionId);
-            return v;
-        } );
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionId);
+
+        lock (sync)
+        {
+            if (!connections.TryGetValue(userId, out var userConnections))
+            {
+                userConnections = [];
+                connections[userId] = userConnections;
+            }
+
+            var becameOnline = userConnections.Count == 0;
+            if (userConnections.Add(connectionId))
+                return Task.FromResult(becameOnline);
+        }
+
+        return Task.FromResult(false);
     }
 
-    public void Remove(long userId, string connectionId)
+    public Task<bool> RemoveConnectionAsync(
+        long userId,
+        string connectionId,
+        CancellationToken cancellationToken = default)
     {
-        _connections.AddOrUpdate(userId, [], (k, v) => {
-            v.Remove(connectionId);
-            return v;
-        });
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionId);
+
+        lock (sync)
+        {
+            if (!connections.TryGetValue(userId, out var userConnections)
+                || !userConnections.Remove(connectionId))
+            {
+                return Task.FromResult(false);
+            }
+
+            var becameOffline = userConnections.Count == 0;
+            if (becameOffline)
+                connections.Remove(userId);
+            return Task.FromResult(becameOffline);
+        }
     }
 
-    public IReadOnlySet<string> GetConnections(long userId)
+    public Task<bool> IsOnlineAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
     {
-        return _connections.TryGetValue(userId, out var connections) ? connections : [];
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (sync)
+            return Task.FromResult(connections.TryGetValue(userId, out var userConnections)
+                && userConnections.Count > 0);
     }
 
-    public bool IsOnline(long userId)
+    public Task<IReadOnlyDictionary<long, bool>> GetOnlineStatesAsync(
+        IEnumerable<long> userIds,
+        CancellationToken cancellationToken = default)
     {
-        return GetConnections(userId).Any();
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(userIds);
+
+        lock (sync)
+        {
+            IReadOnlyDictionary<long, bool> states = userIds.Distinct().ToDictionary(
+                userId => userId,
+                userId => connections.TryGetValue(userId, out var userConnections)
+                    && userConnections.Count > 0);
+            return Task.FromResult(states);
+        }
+    }
+
+    public IReadOnlySet<string> GetLocalConnectionIds(long userId)
+    {
+        lock (sync)
+            return connections.TryGetValue(userId, out var userConnections)
+                ? userConnections.ToHashSet()
+                : [];
     }
 }

@@ -1,4 +1,7 @@
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Threading.Channels;
+using LiteBus.Messaging.Abstractions;
+using Okidoki.Domain.Authorization;
 
 namespace Okidoki.Domain.Entities;
 
@@ -25,27 +28,6 @@ public class Guild
     public long OwnerId { get; set; }
     public User Owner { get; set; } = null!;
     public List<GuildMembership> GuildUsers { get; set; } = null!;
-    public ICollection<GuildEventLog> EventLogs { get; set; } = null!;
-}
-
-public enum GuildEventType
-{
-    ChannelAdded,
-    ChannelRemoved,
-    UserKicked,
-    UserLeft,
-}
-
-public class GuildEventLog
-{
-    public long Id { get; set; }
-    public long GuildId { get; set; }
-    public Guild Guild { get; set; } = null!;
-    public GuildEventType EventType { get; set; }
-    public long? EntityId { get; set; }
-    public DateTime CreatedAt { get; set; }
-    public long CreatedById { get; set; }
-    public User CreatedBy { get; set; } = null!;
 }
 
 public class GuildRole
@@ -57,7 +39,9 @@ public class GuildRole
     public Guild Guild { get; set; } = null!;
     public ICollection<GuildMembership> UsersMembership { get; set; } = null!;
     public string Name { get; set; } = null!;
-    public ulong Permissions { get; set; }
+    public bool IsEveryone { get; set; }
+    public int Priority { get; set; }
+    public GuildPermissions Permissions { get; set; }
     public uint? Color { get; set; }
 }
 
@@ -116,3 +100,4 @@ public enum ChannelType
     Text,
     Voice,
 }
+

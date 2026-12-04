@@ -13,10 +13,15 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="coverlet.MTP" Version="10.1.0" />
+    <PackageReference Include="coverlet.collector" Version="6.0.4">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.11" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.13" />
     <PackageReference Include="Testcontainers.MsSql" Version="4.15.0" />
+    <PackageReference Include="Testcontainers.Redis" Version="4.15.0" />
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
   </ItemGroup>
@@ -25,10 +30,17 @@
     <ProjectReference Include="../../src/Okidoki.App/Okidoki.App.csproj" />
     <ProjectReference Include="../../src/Okidoki.Api/Okidoki.Api.csproj" />
     <ProjectReference Include="../../src/Okidoki.Infrastructure/Okidoki.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Okidoki.Audit.Publisher/Okidoki.Audit.Publisher.csproj" Aliases="auditpublisher" />
+    <ProjectReference Include="../../openapi/Okidoki.Client/src/Okidoki.Client/Okidoki.Client.csproj" />
+    <ProjectReference Include="../../src/Okidoki.Redis/Okidoki.Redis.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Assets/Images/*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

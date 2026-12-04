@@ -3,10 +3,8 @@ using Okidoki.App.Infrastructure.Queries.Account;
 
 namespace Okidoki.App.Handlers.Queries.Account;
 
-public sealed class AccountQueryHandler(
-    UserManager<Identity> userManager,
-    IUserContext userContext
-) : IQueryHandler<GetCurrentIdentityQuery, IdentityDto?>
+public sealed class AccountQueryHandler(UserManager<Identity> userManager, IUserContext userContext)
+    : IQueryHandler<GetCurrentIdentityQuery, IdentityDto?>
 {
     public async Task<IdentityDto?> HandleAsync(
         GetCurrentIdentityQuery query,
@@ -42,3 +40,4 @@ public sealed class AccountQueryHandler(
         throw new InvalidOperationException($"Unknown system role '{roleName}'.");
     }
 }
+

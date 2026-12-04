@@ -8,15 +8,26 @@ using Okidoki.Domain.Entities;
 
 namespace Okidoki.App.Services;
 
-public class UserProfileService(IUserRepository userRepository, IImageStorageService imageStorage, IIdGenerator<long> idGenerator, IRealTimeNotifier realTime) : IUserProfileService
+public class UserProfileService(
+    IUserRepository userRepository,
+    IImageStorageService imageStorage,
+    IRealTimeNotifier realTime
+) : IUserProfileService
 {
-    public async Task<User?> GetUserProfileAsync(long userId, CancellationToken cancellationToken = default)
+    public async Task<User?> GetUserProfileAsync(
+        long userId,
+        CancellationToken cancellationToken = default
+    )
     {
         var user = await userRepository.GetUserAsync(userId, cancellationToken);
         return user;
     }
 
-    public async Task<User?> UpdateProfileAsync(long userId, UpdateUserProfileRequest request, CancellationToken cancellationToken = default)
+    public async Task<User?> UpdateProfileAsync(
+        long userId,
+        UpdateUserProfileRequest request,
+        CancellationToken cancellationToken = default
+    )
     {
         var profile = await userRepository.GetUserAsync(userId, cancellationToken);
         if (profile is null)
@@ -30,8 +41,13 @@ public class UserProfileService(IUserRepository userRepository, IImageStorageSer
         return profile;
     }
 
-    
-    public async Task<User?> UpdateAvatarAsync(long userId, Stream content, string fileName, string? contentType, CancellationToken cancellationToken = default)
+    public async Task<User?> UpdateAvatarAsync(
+        long userId,
+        Stream content,
+        string fileName,
+        string? contentType,
+        CancellationToken cancellationToken = default
+    )
     {
         var profile = await userRepository.GetUserAsync(userId, cancellationToken);
         if (profile is null)
@@ -39,7 +55,13 @@ public class UserProfileService(IUserRepository userRepository, IImageStorageSer
             return null;
         }
 
-        var result = await imageStorage.UploadUserAvatarAsync(userId, content, fileName, contentType, cancellationToken);
+        var result = await imageStorage.UploadUserAvatarAsync(
+            userId,
+            content,
+            fileName,
+            contentType,
+            cancellationToken
+        );
         if (!result.Success && result.ResourceUri is null)
         {
             throw new InvalidOperationException("Avatar upload failed.", result.Error);
@@ -47,8 +69,9 @@ public class UserProfileService(IUserRepository userRepository, IImageStorageSer
 
         profile.ProfilePicture = result.ResourceUri!.ToString();
         await userRepository.UpdateUserAsync(profile, cancellationToken);
-        _ = realTime.UserProfileChangedAsync(profile, cancellationToken);
+        await realTime.UserProfileChangedAsync(profile, cancellationToken);
 
         return profile;
     }
 }
+

@@ -17,16 +17,16 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Azure;
 using Microsoft.Extensions.Options;
-using Okidoki.Api.Hubs;
 using Okidoki.Api.Authorization;
+using Okidoki.Api.Hubs;
 using Okidoki.Api.Services;
 using Okidoki.App.Infrastructure.Audit;
 using Okidoki.App.Infrastructure.Queries.Channel;
 using Okidoki.App.Interfaces.Repositories;
 using Okidoki.App.Interfaces.Services.RealTime;
 using Okidoki.App.Services;
-using Okidoki.Domain.Entities;
 using Okidoki.Domain.Authorization;
+using Okidoki.Domain.Entities;
 using Okidoki.Infrastructure.Audit;
 using Okidoki.Infrastructure.Data;
 using Okidoki.Infrastructure.RealTime;
@@ -55,32 +55,24 @@ public static class AppInitializationExtensions
         if (configuration.HasSection<AuditS3Options>())
         {
             services.BindConfig<AuditS3Options>();
-            services.AddKeyedSingleton<IAmazonS3>(
-                AuditS3ServiceKey,
-                (sp, _) =>
-                {
-                    var options = sp.GetRequiredService<IOptions<AuditS3Options>>().Value;
-                    return new AmazonS3Client(
-                        new BasicAWSCredentials(
-                            options.AccessKeyId!,
-                            options.SecretAccessKey!
-                        ),
-                        new AmazonS3Config
-                        {
-                            ServiceURL = options.ServiceUrl,
-                            AuthenticationRegion = options.AuthenticationRegion,
-                            ForcePathStyle = true,
-                        }
-                    );
-                }
-            );
-            services.AddSingleton<IAuditLogReader>(sp =>
-                new S3AuditLogStore(
-                    sp.GetRequiredKeyedService<IAmazonS3>(AuditS3ServiceKey),
-                    sp.GetRequiredService<IOptions<AuditS3Options>>(),
-                    sp.GetRequiredService<IOptions<AuditOptions>>()
-                )
-            );
+            services.AddKeyedSingleton<IAmazonS3>(AuditS3ServiceKey, (sp, _) =>
+            {
+                var options = sp.GetRequiredService<IOptions<AuditS3Options>>().Value;
+                return new AmazonS3Client(
+                    new BasicAWSCredentials(options.AccessKeyId!, options.SecretAccessKey!),
+                    new AmazonS3Config
+                    {
+                        ServiceURL = options.ServiceUrl,
+                        AuthenticationRegion = options.AuthenticationRegion,
+                        ForcePathStyle = true,
+                    }
+                );
+            });
+            services.AddSingleton<IAuditLogReader>(sp => new S3AuditLogStore(
+                sp.GetRequiredKeyedService<IAmazonS3>(AuditS3ServiceKey),
+                sp.GetRequiredService<IOptions<AuditS3Options>>(),
+                sp.GetRequiredService<IOptions<AuditOptions>>()
+            ));
         }
         else
         {
@@ -89,8 +81,7 @@ public static class AppInitializationExtensions
         services.BindConfig<ImageStorageOptions>();
         services.BindConfig<GuildAuthorizationRedis>();
         services.BindConfig<SimulatedLatencyOptions>();
-        services.Configure<RedisUserPresenceOptions>(
-            configuration.GetSection("RedisPresence"));
+        services.Configure<RedisUserPresenceOptions>(configuration.GetSection("RedisPresence"));
 
         var instanceId = configuration.GetValue((AppOptions x) => x.InstanceId);
 
@@ -121,15 +112,12 @@ public static class AppInitializationExtensions
                 .AddAuthenticationSchemes(IdentityConstants.BearerScheme)
                 .Build();
             options.FallbackPolicy = options.DefaultPolicy;
-            options.AddPolicy(
-                SystemAuthorizationPolicies.SysOperator,
-                policy =>
-                {
-                    policy.AddAuthenticationSchemes(IdentityConstants.BearerScheme);
-                    policy.RequireAuthenticatedUser();
-                    policy.AddRequirements(new SysOperatorRequirement());
-                }
-            );
+            options.AddPolicy(SystemAuthorizationPolicies.SysOperator, policy =>
+            {
+                policy.AddAuthenticationSchemes(IdentityConstants.BearerScheme);
+                policy.RequireAuthenticatedUser();
+                policy.AddRequirements(new SysOperatorRequirement());
+            });
         });
         services.AddScoped<IAuthorizationHandler, SysOperatorAuthorizationHandler>();
 
@@ -211,15 +199,16 @@ public static class AppInitializationExtensions
             (GuildAuthorizationRedis x) => x.AuthorizationEnabled
         );
         var redisConnectionString = configuration.GetConnectionString("Redis");
-        var requireRealtime = configuration.GetValue<bool>(
-            "AppConfig:RequireRealtimeServices");
+        var requireRealtime = configuration.GetValue<bool>("AppConfig:RequireRealtimeServices");
         if (requireRealtime && string.IsNullOrWhiteSpace(redisConnectionString))
         {
             throw new InvalidOperationException(
-                "ConnectionStrings:Redis must be configured for real-time presence.");
+                "ConnectionStrings:Redis must be configured for real-time presence."
+            );
         }
 
-        var useRedis = !string.IsNullOrWhiteSpace(redisConnectionString)
+        var useRedis =
+            !string.IsNullOrWhiteSpace(redisConnectionString)
             || redisPublisherEnabled
             || redisAuthorizationEnabled;
         if (useRedis)
@@ -228,21 +217,25 @@ public static class AppInitializationExtensions
             {
                 if (string.IsNullOrWhiteSpace(redisConnectionString))
                     throw new InvalidOperationException(
-                        "ConnectionStrings:Redis must be configured.");
+                        "ConnectionStrings:Redis must be configured."
+                    );
                 var redisOptions = ConfigurationOptions.Parse(redisConnectionString);
                 redisOptions.AbortOnConnectFail = false;
                 return ConnectionMultiplexer.Connect(redisOptions);
             });
-            services.AddSingleton<RedisUserPresence>(sp => new(
-                sp.GetRequiredService<IConnectionMultiplexer>(),
-                sp.GetRequiredService<IOptions<GuildAuthorizationRedis>>().Value.KeyPrefix,
-                instanceId,
-                sp.GetRequiredService<IOptions<RedisUserPresenceOptions>>().Value));
-            services.AddSingleton<IUserPresence>(sp =>
-                sp.GetRequiredService<RedisUserPresence>());
+            services.AddSingleton<RedisUserPresence>(sp =>
+                new(
+                    sp.GetRequiredService<IConnectionMultiplexer>(),
+                    sp.GetRequiredService<IOptions<GuildAuthorizationRedis>>().Value.KeyPrefix,
+                    instanceId,
+                    sp.GetRequiredService<IOptions<RedisUserPresenceOptions>>().Value
+                )
+            );
+            services.AddSingleton<IUserPresence>(sp => sp.GetRequiredService<RedisUserPresence>());
         }
         var disableRealtimeWorkers = configuration.GetValue<bool>(
-            "AppConfig:DisableRealtimeWorkers");
+            "AppConfig:DisableRealtimeWorkers"
+        );
         if (useRedis && !disableRealtimeWorkers)
             services.AddHostedService<RedisPresenceWorker>();
 
@@ -291,7 +284,8 @@ public static class AppInitializationExtensions
         if (requireRealtime && !kafkaSection.Exists())
         {
             throw new InvalidOperationException(
-                "Kafka must be configured for multi-instance real-time delivery.");
+                "Kafka must be configured for multi-instance real-time delivery."
+            );
         }
         if (kafkaSection.Exists())
         {
@@ -302,8 +296,7 @@ public static class AppInitializationExtensions
             {
                 BootstrapServers = kafka.BootstrapServers,
                 Topic = kafka.Topic,
-                ClientId = configuration["Kafka:ConsumerClientId"]
-                    ?? "okidoki-realtime-consumer",
+                ClientId = configuration["Kafka:ConsumerClientId"] ?? "okidoki-realtime-consumer",
                 GroupIdPrefix = configuration["Kafka:GroupIdPrefix"]
                     ?? KafkaConsumerOptions.DefaultGroupIdPrefix,
                 InstanceId = instanceId,
@@ -326,19 +319,13 @@ public static class AppInitializationExtensions
         return services;
     }
 
-    private static void AddDataProtection(
-        IServiceCollection services,
-        IConfiguration configuration
-    )
+    private static void AddDataProtection(IServiceCollection services, IConfiguration configuration)
     {
-        var applicationName =
-            configuration["Authentication:DataProtection:ApplicationName"];
+        var applicationName = configuration["Authentication:DataProtection:ApplicationName"];
         var keyRingPath = configuration["Authentication:DataProtection:KeyRingPath"];
         var hasApplicationName = !string.IsNullOrWhiteSpace(applicationName);
         var hasKeyRingPath = !string.IsNullOrWhiteSpace(keyRingPath);
-        var requireShared = configuration.GetValue<bool>(
-            "AppConfig:RequireSharedAuthentication"
-        );
+        var requireShared = configuration.GetValue<bool>("AppConfig:RequireSharedAuthentication");
 
         if (hasApplicationName != hasKeyRingPath)
         {
@@ -416,3 +403,4 @@ public static class AppInitializationExtensions
         );
     }
 }
+

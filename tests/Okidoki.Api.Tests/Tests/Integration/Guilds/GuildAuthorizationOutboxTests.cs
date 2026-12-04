@@ -13,9 +13,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Okidoki.Api.Configuration;
 using Okidoki.Api.Extensions;
 using Okidoki.Api.Hubs;
+using Okidoki.Api.Initialization;
 using Okidoki.Api.Tests.Tests.Unit.Messaging;
 using Okidoki.App.Contracts;
-using Okidoki.Api.Initialization;
 using Okidoki.App.Exceptions;
 using Okidoki.App.Infrastructure.Base;
 using Okidoki.App.Infrastructure.Commands.Channel;
@@ -64,8 +64,14 @@ public sealed class GuildAuthorizationOutboxTests(
             );
         roles.Select(role => role.Priority).Should().Equal(3, 2, 1, 0);
 
-        (await owner.Guilds.RemoveRoleStatus(second.Id, token)).Should().Be(HttpStatusCode.NoContent);
-        var replacement = await owner.Guilds.CreateRole(guild.Id, "replacement", GuildPermissions.None);
+        (await owner.Guilds.RemoveRoleStatus(second.Id, token))
+            .Should()
+            .Be(HttpStatusCode.NoContent);
+        var replacement = await owner.Guilds.CreateRole(
+            guild.Id,
+            "replacement",
+            GuildPermissions.None
+        );
         roles = (await owner.Guilds.Get(guild.Id)).Roles!;
         roles
             .Select(role => role.Id)
@@ -103,7 +109,9 @@ public sealed class GuildAuthorizationOutboxTests(
         (await owner.Guilds.UnassignRoleStatus(everyone.Id, member.UserId, token))
             .Should()
             .Be(HttpStatusCode.NotFound);
-        (await owner.Guilds.RemoveRoleStatus(everyone.Id, token)).Should().Be(HttpStatusCode.NotFound);
+        (await owner.Guilds.RemoveRoleStatus(everyone.Id, token))
+            .Should()
+            .Be(HttpStatusCode.NotFound);
         (await owner.Guilds.CreateRoleStatus(guild.Id, " Everyone ", token))
             .Should()
             .Be(HttpStatusCode.BadRequest);
@@ -544,10 +552,22 @@ public sealed class GuildAuthorizationOutboxTests(
         var guild = await owner.Guilds.Create("guard-outbox");
         var invitation = await owner.Guilds.CreateInvitation(guild.Id, 1);
         await member.Guilds.Join(invitation.Code);
-        var readRole = await owner.Guilds.CreateRole(guild.Id, "read", GuildPermissions.ReadContent);
-        var pingRole = await owner.Guilds.CreateRole(guild.Id, "ping", GuildPermissions.PingEveryone);
+        var readRole = await owner.Guilds.CreateRole(
+            guild.Id,
+            "read",
+            GuildPermissions.ReadContent
+        );
+        var pingRole = await owner.Guilds.CreateRole(
+            guild.Id,
+            "ping",
+            GuildPermissions.PingEveryone
+        );
         var kickRole = await owner.Guilds.CreateRole(guild.Id, "kick", GuildPermissions.KickUser);
-        var sendRole = await owner.Guilds.CreateRole(guild.Id, "send", GuildPermissions.SendMessages);
+        var sendRole = await owner.Guilds.CreateRole(
+            guild.Id,
+            "send",
+            GuildPermissions.SendMessages
+        );
         var adminRole = await owner.Guilds.CreateRole(guild.Id, "admin", GuildPermissions.Admin);
 
         await SetEveryonePermissionsAsync(guild.Id, GuildPermissions.None, token);
@@ -566,12 +586,14 @@ public sealed class GuildAuthorizationOutboxTests(
         var guard = new GuildChannelGuard<MultiPermissionOperation>(
             context,
             recipientSource,
-            authorization);
+            authorization
+        );
         var operation = new MultiPermissionOperation(guild.Channels!.First().Id);
         var messageGuard = new GuildChannelGuard<PostMessageCommand>(
             context,
             recipientSource,
-            authorization);
+            authorization
+        );
         var message = new PostMessageCommand(operation.ChannelId, "hello");
         var producer = new RecordingRealTimeEnvelopeProducer();
         var notifier = new KafkaRealTimeNotifier(producer, recipientSource, authorization);
@@ -636,8 +658,7 @@ public sealed class GuildAuthorizationOutboxTests(
         while (await processor.ProcessOneAsync(token)) { }
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeFalse();
         await notifier.AddMessageAsync(operation.ChannelId, chatMessage, token);
-        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo(
-            [owner.UserId, member.UserId]);
+        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo([owner.UserId, member.UserId]);
         (await owner.Guilds.UnassignRoleStatus(adminRole.Id, member.UserId, token))
             .Should()
             .Be(HttpStatusCode.NoContent);
@@ -649,8 +670,7 @@ public sealed class GuildAuthorizationOutboxTests(
             .ThrowAsync<GuildPermissionDeniedException>();
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeFalse();
         await notifier.EditMessageAsync(operation.ChannelId, chatMessage, token);
-        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo(
-            [owner.UserId, member.UserId]);
+        producer.Last.Payload.RecipientIds.Should().BeEquivalentTo([owner.UserId, member.UserId]);
         while (await processor.ProcessOneAsync(token)) { }
         (await messageGuard.DecideAsync(message, token)).IsDenied.Should().BeTrue();
         await notifier.EditMessageAsync(operation.ChannelId, chatMessage, token);
@@ -799,10 +819,19 @@ public sealed class GuildAuthorizationOutboxTests(
         await using (var rollbackScope = Factory.Services.CreateAsyncScope())
         {
             var rollbackDb = rollbackScope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var repository = rollbackScope.ServiceProvider.GetRequiredService<IGuildRoleRepository>();
+            var repository =
+                rollbackScope.ServiceProvider.GetRequiredService<IGuildRoleRepository>();
             await using var transaction = await rollbackDb.Database.BeginTransactionAsync(token);
-            var state = await repository.LoadHierarchyAsync(guild.Id, owner.UserId, member.UserId, null, token);
-            state!.Members.Single(x => x.UserId == member.UserId).Roles.Add(state.Roles.Single(x => x.Id == role.Id));
+            var state = await repository.LoadHierarchyAsync(
+                guild.Id,
+                owner.UserId,
+                member.UserId,
+                null,
+                token
+            );
+            state!
+                .Members.Single(x => x.UserId == member.UserId)
+                .Roles.Add(state.Roles.Single(x => x.Id == role.Id));
             await repository.SaveAssignmentAsync(guild.Id, token);
             (await rollbackDb.GuildAuthorizationOutbox.CountAsync(token)).Should().Be(1);
             await transaction.RollbackAsync(token);
@@ -872,3 +901,4 @@ public sealed class GuildAuthorizationOutboxTests(
             .Contain(guild.Id);
     }
 }
+

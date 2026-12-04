@@ -99,11 +99,7 @@ public sealed class GuildAdministrationTests(
         var invitation = await owner.Guilds.CreateInvitation(guild.Id, 2);
         await member.Guilds.Join(invitation.Code);
         await target.Guilds.Join(invitation.Code);
-        var adminRole = await owner.Guilds.CreateRole(
-            guild.Id,
-            "admin",
-            GuildPermissions.Admin
-        );
+        var adminRole = await owner.Guilds.CreateRole(guild.Id, "admin", GuildPermissions.Admin);
         var inviteRole = await owner.Guilds.CreateRole(
             guild.Id,
             "invite",
@@ -594,3 +590,4 @@ public sealed class AuthControllerTests(ApiWebApplicationFactory factory, ITestO
             .Be(HttpStatusCode.NotFound);
     }
 }
+

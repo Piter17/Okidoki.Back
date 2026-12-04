@@ -180,11 +180,14 @@ namespace Okidoki.Infrastructure.Migrations
                     b.Property<long>("Id")
                         .HasColumnType("bigint");
 
+                    b.Property<long>("ChannelId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Content")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<long>("GuildChannelId")
+                    b.Property<long?>("GuildChannelId")
                         .HasColumnType("bigint");
 
                     b.Property<DateTime?>("ModifiedTime")
@@ -320,35 +323,6 @@ namespace Okidoki.Infrastructure.Migrations
                     b.ToTable("GuildChannelGroups");
                 });
 
-            modelBuilder.Entity("Okidoki.Domain.Entities.GuildEventLog", b =>
-                {
-                    b.Property<long>("Id")
-                        .HasColumnType("bigint");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<long>("CreatedById")
-                        .HasColumnType("bigint");
-
-                    b.Property<long?>("EntityId")
-                        .HasColumnType("bigint");
-
-                    b.Property<int>("EventType")
-                        .HasColumnType("int");
-
-                    b.Property<long>("GuildId")
-                        .HasColumnType("bigint");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("CreatedById");
-
-                    b.HasIndex("GuildId");
-
-                    b.ToTable("GuildEventLogs");
-                });
-
             modelBuilder.Entity("Okidoki.Domain.Entities.GuildInvitation", b =>
                 {
                     b.Property<long>("Id")
@@ -425,16 +399,26 @@ namespace Okidoki.Infrastructure.Migrations
                     b.Property<long>("GuildId")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("IsEveryone")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<decimal>("Permissions")
-                        .HasColumnType("decimal(20,0)");
+                    b.Property<long>("Permissions")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Priority")
+                        .HasColumnType("int");
 
                     b.HasKey("Id");
 
                     b.HasIndex("GuildId");
+
+                    b.HasIndex("GuildId", "IsEveryone")
+                        .IsUnique()
+                        .HasFilter("[IsEveryone] = 1");
 
                     b.ToTable("GuildRoles");
                 });
@@ -528,6 +512,132 @@ namespace Okidoki.Infrastructure.Migrations
                     b.ToTable("Accounts");
                 });
 
+            modelBuilder.Entity("Okidoki.Infrastructure.Data.AuditOutboxMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("BatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Environment")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("LastAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<Guid?>("LeaseToken")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("LeaseUntilUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("QuarantinedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Region")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Environment", "Region", "QuarantinedAtUtc", "BatchId");
+
+                    b.HasIndex("Environment", "Region", "QuarantinedAtUtc", "CreatedAtUtc", "Id");
+
+                    b.HasIndex("Environment", "Region", "QuarantinedAtUtc", "LeaseUntilUtc", "CreatedAtUtc");
+
+                    b.ToTable("AuditOutbox", (string)null);
+                });
+
+            modelBuilder.Entity("Okidoki.Infrastructure.Data.GuildAuthorizationOutboxMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("GuildId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("GuildAuthorizationOutbox");
+                });
+
+            modelBuilder.Entity("Okidoki.Kafka.Outbox.KafkaOutboxMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<DateTimeOffset>("NextAttemptAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId")
+                        .IsUnique();
+
+                    b.HasIndex("NextAttemptAtUtc", "CreatedAtUtc", "Id");
+
+                    b.ToTable("KafkaOutbox", (string)null);
+                });
+
             modelBuilder.Entity("GuildMembershipRole", b =>
                 {
                     b.HasOne("Okidoki.Domain.Entities.GuildRole", null)
@@ -599,9 +709,7 @@ namespace Okidoki.Infrastructure.Migrations
                 {
                     b.HasOne("Okidoki.Domain.Entities.GuildChannel", null)
                         .WithMany("Messages")
-                        .HasForeignKey("GuildChannelId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .HasForeignKey("GuildChannelId");
                 });
 
             modelBuilder.Entity("Okidoki.Domain.Entities.FriendRelation", b =>
@@ -689,25 +797,6 @@ namespace Okidoki.Infrastructure.Migrations
                     b.Navigation("Guild");
                 });
 
-            modelBuilder.Entity("Okidoki.Domain.Entities.GuildEventLog", b =>
-                {
-                    b.HasOne("Okidoki.Domain.Entities.User", "CreatedBy")
-                        .WithMany()
-                        .HasForeignKey("CreatedById")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Okidoki.Domain.Entities.Guild", "Guild")
-                        .WithMany("EventLogs")
-                        .HasForeignKey("GuildId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("CreatedBy");
-
-                    b.Navigation("Guild");
-                });
-
             modelBuilder.Entity("Okidoki.Domain.Entities.GuildInvitation", b =>
                 {
                     b.HasOne("Okidoki.Domain.Entities.User", "CreatedBy")
@@ -771,8 +860,6 @@ namespace Okidoki.Infrastructure.Migrations
                     b.Navigation("ChannelGroups");
 
                     b.Navigation("Channels");
-
-                    b.Navigation("EventLogs");
 
                     b.Navigation("GuildUsers");
 

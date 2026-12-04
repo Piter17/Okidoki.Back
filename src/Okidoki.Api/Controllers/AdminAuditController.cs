@@ -18,3 +18,4 @@ public sealed class AdminAuditController(IAuditLogReader reader) : ControllerBas
         return Ok(await reader.QueryAsync(request.ToQuery(), cancellationToken));
     }
 }
+
